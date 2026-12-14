@@ -1,0 +1,179 @@
+import XCTest
+@testable import ArchiveDL
+
+final class LinkParserTests: XCTestCase {
+    func testIdentifiersFromCommonLinks() {
+        XCTAssertEqual(LinkParser.identifier(from: "https://archive.org/details/nightofthelivingdead"), "nightofthelivingdead")
+        XCTAssertEqual(LinkParser.identifier(from: "https://archive.org/download/nightofthelivingdead/video.mp4"), "nightofthelivingdead")
+        XCTAssertEqual(LinkParser.identifier(from: "https://archive.org/metadata/nightofthelivingdead/files"), "nightofthelivingdead")
+        XCTAssertEqual(LinkParser.identifier(from: "nightofthelivingdead"), "nightofthelivingdead")
+        XCTAssertEqual(LinkParser.identifier(from: "  \"https://archive.org/details/item-1/\" "), "item-1")
+        XCTAssertNil(LinkParser.identifier(from: "https://example.com/foo"))
+    }
+
+    func testDirectFilePathAndDownloadURL() {
+        let direct = LinkParser.directFilePath(from: "https://archive.org/download/ident/My%20File.mp4")
+        XCTAssertEqual(direct?.identifier, "ident")
+        XCTAssertEqual(direct?.file, "My File.mp4")
+        XCTAssertNil(LinkParser.directFilePath(from: "https://archive.org/details/ident"))
+
+        let url = LinkParser.downloadURL(identifier: "ident", file: "sub dir/My File.mp4")
+        XCTAssertEqual(url, "https://archive.org/download/ident/sub%20dir/My%20File.mp4")
+    }
+
+    func testCanonicalPathIgnoresHostAndEncoding() {
+        let a = LinkParser.canonicalPath("https://ia801905.us.archive.org/1/items/ident/My%20File.mp4")
+        let b = LinkParser.canonicalPath("https://ia601905.us.archive.org/1/items/ident/My File.mp4")
+        XCTAssertEqual(a, b)
+    }
+}
+
+final class FileCategoryTests: XCTestCase {
+    func testCategorizesByExtensionCaseInsensitively() {
+        XCTAssertEqual(FileCategory.category(for: "cover.JPG"), .image)
+        XCTAssertEqual(FileCategory.category(for: "thumbs/poster.png"), .image)
+        XCTAssertEqual(FileCategory.category(for: "track.flac"), .audio)
+        XCTAssertEqual(FileCategory.category(for: "movie.MP4"), .video)
+        XCTAssertEqual(FileCategory.category(for: "book.epub"), .document)
+        XCTAssertEqual(FileCategory.category(for: "bundle.zip"), .archive)
+        XCTAssertEqual(FileCategory.category(for: "item_meta.xml"), .data)
+        XCTAssertEqual(FileCategory.category(for: "ITEM_meta.xml"), .data)
+        XCTAssertEqual(FileCategory.category(for: "README"), .other)
+        XCTAssertEqual(FileCategory.category(for: "no_extension"), .other)
+    }
+}
+
+
+final class MediaInfoTests: XCTestCase {
+    func testHumanDuration() {
+        XCTAssertEqual(humanDuration(59), "0:59")
+        XCTAssertEqual(humanDuration(60), "1:00")
+        XCTAssertEqual(humanDuration(3599), "59:59")
+        XCTAssertEqual(humanDuration(3600), "1:00:00")
+        XCTAssertEqual(humanDuration(3661), "1:01:01")
+    }
+
+    func testVideoQualityLabel() {
+        XCTAssertEqual(videoQualityLabel(width: 3840, height: 2160), "4K")
+        XCTAssertEqual(videoQualityLabel(width: 1920, height: 1080), "1080p")
+        XCTAssertEqual(videoQualityLabel(width: 1280, height: 720), "720p")
+        XCTAssertEqual(videoQualityLabel(width: 640, height: 480), "480p")
+        XCTAssertEqual(videoQualityLabel(width: 320, height: 240), "240p")
+        XCTAssertEqual(videoQualityLabel(width: 176, height: 120), "120p")
+        XCTAssertNil(videoQualityLabel(width: 0, height: 480))
+    }
+
+    func testPNGDimensions() {
+        var bytes: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+                              0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52,
+                              0, 0, 0x03, 0x20, 0, 0, 0x02, 0x58]
+        bytes += [UInt8](repeating: 0, count: 4)
+        XCTAssertEqual(ImageProbe.parseDimensions(Data(bytes)), ImageDimensions(width: 800, height: 600))
+    }
+
+    func testGIFDimensions() {
+        let bytes: [UInt8] = Array("GIF89a".utf8) + [0x40, 0x01, 0xC8, 0x00, 0, 0, 0, 0]
+        XCTAssertEqual(ImageProbe.parseDimensions(Data(bytes)), ImageDimensions(width: 320, height: 200))
+    }
+
+    func testJPEGDimensions() {
+        let bytes: [UInt8] = [0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08,
+                              0x01, 0xE0, 0x02, 0x80, 0, 0, 0, 0, 0, 0, 0, 0]
+        XCTAssertEqual(ImageProbe.parseDimensions(Data(bytes)), ImageDimensions(width: 640, height: 480))
+    }
+
+    func testWebPVP8XDimensions() {
+        var bytes: [UInt8] = Array("RIFF".utf8) + [0, 0, 0, 0] + Array("WEBP".utf8) + Array("VP8X".utf8)
+        bytes += [0, 0, 0, 0, 0, 0, 0, 0]
+        // width - 1 = 1919 (0x00077F), height - 1 = 1079 (0x000437)
+        bytes += [0x7F, 0x07, 0x00, 0x37, 0x04, 0x00]
+        XCTAssertEqual(bytes.count, 30)
+        XCTAssertEqual(ImageProbe.parseDimensions(Data(bytes)), ImageDimensions(width: 1920, height: 1080))
+    }
+
+    func testUnknownDataHasNoDimensions() {
+        XCTAssertNil(ImageProbe.parseDimensions(Data("not an image".utf8)))
+    }
+}
+
+final class ChunkPlannerTests: XCTestCase {
+    func testSmallFileIsSingleChunk() {
+        let chunks = DownloadPlanner.planChunks(size: 1024)
+        XCTAssertEqual(chunks, [ByteRange(start: 0, end: 1023)])
+    }
+
+    func testChunksCoverEntireFileWithoutGaps() {
+        let size: Int64 = 59 * 1024 * 1024
+        let chunks = DownloadPlanner.planChunks(size: size)
+        XCTAssertEqual(chunks.count, 8)
+        XCTAssertEqual(chunks.first?.start, 0)
+        XCTAssertEqual(chunks.last?.end, size - 1)
+        for (a, b) in zip(chunks, chunks.dropFirst()) {
+            XCTAssertEqual(a.end + 1, b.start)
+        }
+        XCTAssertEqual(chunks.reduce(0) { $0 + $1.length }, size)
+    }
+
+    func testChunkCountIsCapped() {
+        let size: Int64 = 10 * 1024 * 1024 * 1024
+        let chunks = DownloadPlanner.planChunks(size: size)
+        XCTAssertEqual(chunks.count, DownloadConstants.maxChunks)
+        XCTAssertLessThanOrEqual(chunks.first!.length - chunks.last!.length, 1)
+        XCTAssertEqual(chunks.reduce(0) { $0 + $1.length }, size)
+    }
+
+    func testResumeStateIgnoresHostButNotPath() {
+        let state = ResumeState(size: 100, chunks: 2,
+                                url: "https://ia801905.us.archive.org/items/ident/file.mp4", lm: nil)
+        XCTAssertTrue(state.isReusable(size: 100, chunks: 2,
+                                       canonicalPath: "/items/ident/file.mp4"))
+        XCTAssertFalse(state.isReusable(size: 100, chunks: 3,
+                                        canonicalPath: "/items/ident/file.mp4"))
+        XCTAssertFalse(state.isReusable(size: 100, chunks: 2,
+                                        canonicalPath: "/items/ident/other.mp4"))
+        XCTAssertFalse(state.isReusable(size: 101, chunks: 2,
+                                        canonicalPath: "/items/ident/file.mp4"))
+    }
+}
+
+final class FileAssemblerTests: XCTestCase {
+    private var tempDir: URL!
+
+    override func setUpWithError() throws {
+        tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func testAssemblesPartsInOrderAndRemovesThem() throws {
+        let part0 = tempDir.appendingPathComponent("out.part0000")
+        let part1 = tempDir.appendingPathComponent("out.part0001")
+        let payload0 = Data(repeating: 1, count: 4096)
+        let payload1 = Data(repeating: 2, count: 3000)
+        try payload0.write(to: part0)
+        try payload1.write(to: part1)
+        let output = tempDir.appendingPathComponent("out.bin").path
+
+        try FileAssembler.assemble(output: output, parts: [part0.path, part1.path],
+                                   size: Int64(payload0.count + payload1.count), blockSize: 512)
+
+        let assembled = try Data(contentsOf: URL(fileURLWithPath: output))
+        XCTAssertEqual(assembled, payload0 + payload1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: part0.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: part1.path))
+    }
+
+    func testSizeMismatchKeepsPartsAndDoesNotCreateOutput() throws {
+        let part = tempDir.appendingPathComponent("out.part0000")
+        try Data(repeating: 7, count: 100).write(to: part)
+        let output = tempDir.appendingPathComponent("out.bin").path
+
+        XCTAssertThrowsError(try FileAssembler.assemble(output: output, parts: [part.path], size: 200))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: output))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: output + ".assembling"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: part.path))
+    }
+}

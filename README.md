@@ -1,0 +1,107 @@
+# ArchiveDL
+
+A native macOS app for downloading files from archive.org with parallel HTTP range requests.
+
+archive.org throttles each single connection to roughly 30 KB/s. ArchiveDL splits a file into chunks and fetches them over many parallel connections, which bypasses the per-connection cap. It is a self-contained SwiftUI app — no Python, no Terminal, and no third-party dependencies.
+
+## Features
+
+- Native macOS window (SwiftUI), fully standalone app bundle
+- Paste an archive.org item link, file link, or identifier — or drag a link / `.webloc` / text file onto the window or app icon
+- Browse an item's files grouped by type — Images, Audio, Video, Documents, Archives, Data & Metadata — with category filter chips, search, and per-category select all; pick one or several to download
+- File details from archive.org metadata: format, video resolution and quality (e.g. 640×480 (480p)), duration and bitrate; image pixel dimensions are probed automatically for images that lack them in metadata
+- Multiple concurrent downloads, each using its own pool of parallel connections
+- Live progress, speed, ETA and scrolling speed graph
+- Pause / cancel and resume — partial chunk files are kept on disk
+- Persistent download history (completed downloads survive relaunch)
+- Destination folder chooser with a configurable default save folder
+- Automatic archive.org node probing and server rotation for fast, reliable transfers
+
+## Requirements
+
+- macOS 13 or later
+- Building from source: Xcode or the Swift toolchain (`swift` 5.9+)
+
+## Using the app
+
+1. Open `ArchiveDL.app`.
+2. Paste an archive.org link such as `https://archive.org/details/IDENTIFIER` (or just the identifier) and press **Fetch**.
+3. Select the files you want, choose a destination folder and connection count, then click **Download Selected**.
+4. Watch active transfers in the sidebar or open one for the live speed graph.
+
+You can also drag a link from a browser, a `.webloc` file, or a text file containing a link onto the app window, or onto the `ArchiveDL.app` icon.
+
+### Settings
+
+Open **ArchiveDL → Settings…** (⌘,) to change:
+
+- **Default save folder** — used for new downloads (starts at `~/Downloads`, or your previous `settings.json` folder on first launch)
+- **Default connections** — parallel connections per download (default 16, max 64)
+
+### History
+
+Download history is stored at:
+
+```
+~/Library/Application Support/ArchiveDL/history.json
+```
+
+Interrupted downloads appear as paused after relaunch and can be resumed from the sidebar. Completed entries stay until you remove them or click **Clear History**.
+
+## How it works
+
+- **Chunk planning:** files are split into at least 8 MiB chunks, up to 128 chunks; boundaries do not depend on the connection count, so the connection count can change between runs and still resume.
+- **Segmented range requests:** each chunk is fetched in 2 MiB Range segments over fresh connections, which avoids long-lived connection degradation.
+- **Server selection:** the item's `workable_servers` metadata is read, each server is probed with a small Range request (~256 KiB), and the fastest node is used first. Failed, timed-out or slow (>25 s) segments rotate to the next server; 429/503 responses are retried with exponential backoff and `Retry-After`.
+- **Resume:** chunks are written to `<name>.part0000`, `<name>.part0001`, … next to the output file, with a `<name>.parts.json` control file. Rerunning the same download reuses the parts even if the redirect lands on a different archive.org node. Chunks are assembled only after all are complete and verified by size.
+
+### Temporary files
+
+- **Successful download:** `.partNNNN` and `.parts.json` are removed after assembly; only the finished file remains.
+- **Interrupted/failed download:** `.partNNNN` and `.parts.json` stay so a retry/resume works; they are removed once the download completes.
+- **Hard kill during final assembly:** may leave `<name>.assembling`; safe to delete manually.
+
+### Verify
+
+Downloaded files should match archive.org's checksums (the metadata API exposes per-file `md5` and `sha1`):
+
+```sh
+md5 -q "downloaded-file"
+curl -s "https://archive.org/metadata/IDENTIFIER/files" | \
+  python3 -c 'import json,sys; [print(f.get("md5"), f.get("name")) for f in json.load(sys.stdin)["result"]]'
+```
+
+## Building from source
+
+```sh
+git clone https://github.com/flipflop1316/archive.org-dl.git
+cd archive.org-dl
+./scripts/build_app.sh          # builds ./ArchiveDL.app
+./scripts/build_app.sh --zip    # also builds ArchiveDL.zip
+```
+
+The app bundle is ad-hoc signed. If you download a release zip, macOS Gatekeeper may ask you to confirm on first launch (right-click → **Open**).
+
+## Tests
+
+```sh
+swift test                              # unit tests
+RUN_NETWORK_TESTS=1 swift test          # also runs live archive.org integration tests
+```
+
+Unit tests cover link parsing, chunk planning, resume validation and file assembly. The opt-in network tests verify metadata lookup, single-connection download and multi-chunk cancel/resume against archive.org.
+
+## Project layout
+
+```
+Sources/ArchiveDL/
+  ArchiveDLApp.swift      App entry point, dock drop handling
+  Models.swift            Link parsing, chunk planner, resume state, transfer models
+  ArchiveClient.swift     Metadata API, range probe, server ranking
+  DownloadEngine.swift    Parallel range downloader, segment streaming, assembly
+  DownloadManager.swift   Concurrent jobs, history persistence, settings
+  Views/                  SwiftUI views (sidebar, file browser, speed graph, settings)
+Resources/                Info.plist and app icon
+scripts/                  build_app.sh, make_icon.swift
+Tests/ArchiveDLTests/     Unit and opt-in network tests
+```

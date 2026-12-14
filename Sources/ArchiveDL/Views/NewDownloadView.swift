@@ -1,0 +1,493 @@
+import SwiftUI
+import AppKit
+
+struct NewDownloadView: View {
+    @EnvironmentObject private var manager: DownloadManager
+    @EnvironmentObject private var settings: AppSettings
+    @Binding var linkText: String
+    @Binding var autoFetch: Bool
+
+    @State private var item: ArchiveItem?
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+    @State private var directFallbackURL: String?
+    @State private var selectedFiles: Set<String> = []
+    @State private var searchText = ""
+    @State private var selectedCategory: FileCategory?
+    @State private var imageDimensions: [String: String] = [:]
+    @State private var destinationDir = ""
+    @State private var connections = DownloadConstants.defaultConnections
+    @State private var singleConnection = false
+    @State private var addedMessage: String?
+    @State private var didInit = false
+
+    private var categoryCounts: [FileCategory: Int] {
+        guard let item else { return [:] }
+        var counts: [FileCategory: Int] = [:]
+        for file in item.files {
+            counts[file.category, default: 0] += 1
+        }
+        return counts
+    }
+
+    private var availableCategories: [FileCategory] {
+        FileCategory.allCases.filter { (categoryCounts[$0] ?? 0) > 0 }
+    }
+
+    private var filteredFiles: [ArchiveFile] {
+        guard let item else { return [] }
+        let query = searchText.trimmingCharacters(in: .whitespaces)
+        return item.files
+            .filter { file in
+                (query.isEmpty || file.name.localizedCaseInsensitiveContains(query)) &&
+                (selectedCategory == nil || file.category == selectedCategory)
+            }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    private var groupedFiles: [FileGroup] {
+        let files = filteredFiles
+        return FileCategory.allCases.compactMap { category in
+            let matching = files.filter { $0.category == category }
+            return matching.isEmpty ? nil : FileGroup(category: category, files: matching)
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                header
+                linkEntry
+                if isLoading { loadingIndicator }
+                if let errorMessage { errorView(errorMessage) }
+                if let item { itemSection(item) }
+                destinationSection
+                if itemSectionVisible { downloadButton }
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .onAppear {
+            if !didInit {
+                didInit = true
+                destinationDir = settings.defaultSaveDir
+                connections = settings.defaultConnections
+            }
+        }
+        .task(id: autoFetch) {
+            if autoFetch {
+                autoFetch = false
+                await fetch()
+            }
+        }
+    }
+
+    private var itemSectionVisible: Bool { item != nil }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("New Download")
+                .font(.title2.bold())
+            Text("Download files from archive.org using parallel connections.")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var linkEntry: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Link or identifier")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                TextField("https://archive.org/details/… or identifier", text: $linkText)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { Task { await fetch() } }
+                Button {
+                    Task { await fetch() }
+                } label: {
+                    if isLoading {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text("Fetch")
+                    }
+                }
+                .disabled(linkText.trimmingCharacters(in: .whitespaces).isEmpty || isLoading)
+                .keyboardShortcut(.defaultAction)
+            }
+            Text("You can also drag a link, .webloc or text file onto the window.")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+        }
+    }
+
+    private var loadingIndicator: some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text("Fetching item listing…")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func errorView(_ message: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(message, systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.red)
+                .textSelection(.enabled)
+            if let fallback = directFallbackURL {
+                Button("Download direct file link") {
+                    startDirect(urlString: fallback)
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func itemSection(_ item: ArchiveItem) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title ?? item.identifier)
+                        .font(.headline)
+                        .lineLimit(2)
+                    Text(item.identifier)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+                Spacer()
+                Text("\(item.files.count) files")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                TextField("Filter files", text: $searchText)
+                    .textFieldStyle(.plain)
+                if !searchText.isEmpty {
+                    Button {
+                        searchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Divider().frame(height: 16)
+                Button("All") { selectedFiles = Set(filteredFiles.map(\.name)) }
+                    .buttonStyle(.plain)
+                    .font(.caption)
+                Button("None") { selectedFiles.removeAll() }
+                    .buttonStyle(.plain)
+                    .font(.caption)
+            }
+            .padding(8)
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor), lineWidth: 0.5))
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    categoryChip(nil, title: "All", icon: "square.grid.2x2", count: item.files.count)
+                    ForEach(availableCategories) { category in
+                        categoryChip(category, title: category.title, icon: category.icon,
+                                     count: categoryCounts[category] ?? 0)
+                    }
+                }
+                .padding(.vertical, 1)
+            }
+
+            ScrollView {
+                if groupedFiles.isEmpty {
+                    VStack(spacing: 6) {
+                        Image(systemName: "doc.text.magnifyingglass")
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
+                        Text("No matching files")
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 30)
+                } else {
+                    LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                        ForEach(groupedFiles) { group in
+                            Section {
+                                ForEach(group.files) { file in
+                                    fileRow(file)
+                                        .task(id: file.name) { await probeImageIfNeeded(file) }
+                                    Divider()
+                                }
+                            } header: {
+                                sectionHeader(group.category, count: group.files.count)
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(minHeight: 140, idealHeight: 240, maxHeight: 300)
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor), lineWidth: 0.5))
+        }
+    }
+
+    private func categoryChip(_ category: FileCategory?, title: String, icon: String, count: Int) -> some View {
+        let isSelected = selectedCategory == category
+        return Button {
+            selectedCategory = category
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.caption)
+                Text(title)
+                    .font(.caption)
+                Text("\(count)")
+                    .font(.caption.monospacedDigit())
+                    .opacity(isSelected ? 0.85 : 0.6)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(isSelected ? Color.accentColor : Color(nsColor: .controlBackgroundColor), in: Capsule())
+            .foregroundStyle(isSelected ? Color.white : Color.primary)
+            .overlay(Capsule().stroke(isSelected ? Color.clear : Color(nsColor: .separatorColor), lineWidth: 0.5))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func sectionHeader(_ category: FileCategory, count: Int) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: category.icon)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(category.title)
+                .font(.caption.weight(.semibold))
+            Text("\(count)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button("Select all") {
+                for file in filteredFiles where file.category == category {
+                    selectedFiles.insert(file.name)
+                }
+            }
+            .buttonStyle(.plain)
+            .font(.caption)
+            Button("Clear") {
+                for file in filteredFiles where file.category == category {
+                    selectedFiles.remove(file.name)
+                }
+            }
+            .buttonStyle(.plain)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func fileRow(_ file: ArchiveFile) -> some View {
+        let isSelected = selectedFiles.contains(file.name)
+        let details = detailText(for: file)
+        return Button {
+            if isSelected { selectedFiles.remove(file.name) } else { selectedFiles.insert(file.name) }
+        } label: {
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(file.name)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .foregroundStyle(.primary)
+                    if let details {
+                        Text(details)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+                Spacer(minLength: 8)
+                Text(humanBytes(file.size))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .contentShape(Rectangle())
+            .background(isSelected ? Color.accentColor.opacity(0.12) : Color.clear)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func detailText(for file: ArchiveFile) -> String? {
+        var parts: [String] = []
+        if let format = file.format, !format.isEmpty {
+            parts.append(format)
+        }
+        if let width = file.width, let height = file.height, width > 0, height > 0 {
+            if file.category == .video, let quality = videoQualityLabel(width: width, height: height) {
+                parts.append("\(width)×\(height) (\(quality))")
+            } else {
+                parts.append("\(width)×\(height)")
+            }
+        } else if let probed = imageDimensions[file.name], !probed.isEmpty {
+            parts.append(probed)
+        }
+        if let length = file.length, length > 0 {
+            parts.append(humanDuration(length))
+        }
+        if let bitrate = file.bitrate, bitrate > 0 {
+            parts.append("\(bitrate) kb/s")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    @MainActor
+    private func probeImageIfNeeded(_ file: ArchiveFile) async {
+        guard let item, file.category == .image, !file.hasDimensions,
+              imageDimensions[file.name] == nil else { return }
+        let urlString = LinkParser.downloadURL(identifier: item.identifier, file: file.name)
+        let dims = await ImageProbe.dimensions(urlString: urlString)
+        guard !Task.isCancelled else { return }
+        if let dims {
+            imageDimensions[file.name] = "\(dims.width)×\(dims.height)"
+        } else {
+            imageDimensions[file.name] = ""
+        }
+    }
+
+    private var destinationSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Download options")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Image(systemName: "folder")
+                    .foregroundStyle(.secondary)
+                Text(destinationDir.isEmpty ? "—" : destinationDir)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Default") {
+                    destinationDir = settings.defaultSaveDir
+                }
+                .disabled(destinationDir == settings.defaultSaveDir)
+                Button("Choose…") { chooseFolder() }
+            }
+            HStack(spacing: 16) {
+                Stepper(value: $connections, in: 1...64) {
+                    Text("Connections: \(connections)")
+                        .monospacedDigit()
+                }
+                .frame(width: 210, alignment: .leading)
+                Toggle("Single connection (no resume)", isOn: $singleConnection)
+            }
+        }
+        .padding(14)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor), lineWidth: 0.5))
+    }
+
+    private var downloadButton: some View {
+        HStack(spacing: 12) {
+            Button {
+                downloadSelected()
+            } label: {
+                Label("Download Selected (\(selectedFiles.count))", systemImage: "arrow.down.circle.fill")
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(selectedFiles.isEmpty || isLoading)
+            if let addedMessage {
+                Label(addedMessage, systemImage: "checkmark.circle")
+                    .font(.caption)
+                    .foregroundStyle(.green)
+            }
+        }
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Choose"
+        if !destinationDir.isEmpty {
+            panel.directoryURL = URL(fileURLWithPath: destinationDir)
+        }
+        if panel.runModal() == .OK, let url = panel.url {
+            destinationDir = url.path
+        }
+    }
+
+    private func downloadSelected() {
+        guard let item else { return }
+        let dest = destinationDir.isEmpty ? settings.defaultSaveDir : destinationDir
+        let selected = item.files.filter { selectedFiles.contains($0.name) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        guard !selected.isEmpty else { return }
+        for file in selected {
+            manager.addItemDownload(item: item, file: file, destination: dest,
+                                    connections: connections, single: singleConnection)
+        }
+        addedMessage = selected.count == 1 ? "Download started" : "\(selected.count) downloads started"
+        selectedFiles.removeAll()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            if addedMessage != nil { addedMessage = nil }
+        }
+    }
+
+    private func startDirect(urlString: String) {
+        let dest = destinationDir.isEmpty ? settings.defaultSaveDir : destinationDir
+        if manager.addDirectDownload(urlString: urlString, destination: dest,
+                                     connections: connections, single: singleConnection) != nil {
+            addedMessage = "Download started"
+        }
+    }
+
+    @MainActor
+    private func fetch() async {
+        let raw = linkText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return }
+        isLoading = true
+        errorMessage = nil
+        directFallbackURL = nil
+        item = nil
+        selectedFiles = []
+        selectedCategory = nil
+        imageDimensions = [:]
+        addedMessage = nil
+        defer { isLoading = false }
+
+        guard let identifier = LinkParser.identifier(from: raw) else {
+            errorMessage = "That doesn't look like an archive.org item link or identifier."
+            return
+        }
+        do {
+            let fetched = try await ArchiveClient.fetchItem(identifier: identifier)
+            item = fetched
+            if let direct = LinkParser.directFilePath(from: raw) {
+                let wantedBase = (direct.file as NSString).lastPathComponent
+                if let match = fetched.files.first(where: { $0.name == direct.file || $0.baseName == wantedBase }) {
+                    selectedFiles = [match.name]
+                }
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            if LinkParser.directFilePath(from: raw) != nil {
+                directFallbackURL = LinkParser.normalizedURL(from: raw)
+            }
+        }
+    }
+}
+
+private struct FileGroup: Identifiable {
+    let category: FileCategory
+    let files: [ArchiveFile]
+    var id: FileCategory { category }
+}
