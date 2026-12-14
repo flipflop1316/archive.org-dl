@@ -10,6 +10,10 @@ enum ImageProbe {
 
     static func dimensions(urlString: String, maxBytes: Int = 262144, timeout: TimeInterval = 10) async -> ImageDimensions? {
         await limiter.acquire()
+        if Task.isCancelled {
+            await limiter.release()
+            return nil
+        }
         let result = await fetchDimensions(urlString: urlString, maxBytes: maxBytes, timeout: timeout)
         await limiter.release()
         return result

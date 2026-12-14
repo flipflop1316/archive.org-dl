@@ -38,7 +38,15 @@ struct ArchiveDLApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
-            if let text = DroppedLinkReader.readFile(url) {
+            let text: String?
+            if url.isFileURL {
+                text = DroppedLinkReader.readFile(url)
+            } else if let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                text = url.absoluteString
+            } else {
+                text = nil
+            }
+            if let text {
                 Task { @MainActor in
                     DownloadManager.shared.handleIncoming(text)
                 }

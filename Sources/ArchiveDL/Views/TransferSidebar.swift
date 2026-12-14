@@ -60,7 +60,8 @@ struct TransferSidebar: View {
                 Button("Clear History") {
                     manager.clearHistory()
                 }
-                .font(.caption)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
                 .disabled(history.isEmpty)
                 .help("Remove completed downloads from the list. Files on disk are kept.")
             }

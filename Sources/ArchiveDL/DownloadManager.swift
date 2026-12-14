@@ -115,6 +115,21 @@ final class DownloadManager: ObservableObject {
         transfers.firstIndex { $0.id == id }
     }
 
+    private func uniqueOutputPath(for proposed: String) -> String {
+        let dir = (proposed as NSString).deletingLastPathComponent
+        let filename = (proposed as NSString).lastPathComponent
+        let ext = (filename as NSString).pathExtension
+        let stem = (filename as NSString).deletingPathExtension
+        var candidate = proposed
+        var n = 2
+        while transfers.contains(where: { $0.outputPath == candidate && $0.state != .completed }) {
+            let name = ext.isEmpty ? "\(stem) (\(n))" : "\(stem) (\(n)).\(ext)"
+            candidate = (dir as NSString).appendingPathComponent(name)
+            n += 1
+        }
+        return candidate
+    }
+
     private func makeTransfer(name: String, sourceURL: String, identifier: String?, outputPath: String,
                               size: Int64, connections: Int, single: Bool) -> Transfer {
         Transfer(id: UUID(), name: name, sourceURL: sourceURL, identifier: identifier,
@@ -127,9 +142,11 @@ final class DownloadManager: ObservableObject {
                          connections: Int, single: Bool = false) -> UUID {
         let dir = (destination as NSString).expandingTildeInPath
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        let output = (dir as NSString).appendingPathComponent(file.baseName)
+        let proposed = (dir as NSString).appendingPathComponent(file.baseName)
+        let output = uniqueOutputPath(for: proposed)
         let url = LinkParser.downloadURL(identifier: item.identifier, file: file.name)
-        let transfer = makeTransfer(name: file.baseName, sourceURL: url, identifier: item.identifier,
+        let name = (output as NSString).lastPathComponent
+        let transfer = makeTransfer(name: name, sourceURL: url, identifier: item.identifier,
                                     outputPath: output, size: file.size, connections: connections, single: single)
         transfers.insert(transfer, at: 0)
         saveHistory()
@@ -144,9 +161,11 @@ final class DownloadManager: ObservableObject {
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         var name = URL(string: normalized)?.lastPathComponent.removingPercentEncoding ?? ""
         if name.isEmpty || name == "/" { name = "download" }
-        let output = (dir as NSString).appendingPathComponent(name)
+        let proposed = (dir as NSString).appendingPathComponent(name)
+        let output = uniqueOutputPath(for: proposed)
+        let finalName = (output as NSString).lastPathComponent
         let identifier = LinkParser.identifier(from: normalized)
-        let transfer = makeTransfer(name: name, sourceURL: normalized, identifier: identifier,
+        let transfer = makeTransfer(name: finalName, sourceURL: normalized, identifier: identifier,
                                     outputPath: output, size: 0, connections: connections, single: single)
         transfers.insert(transfer, at: 0)
         saveHistory()

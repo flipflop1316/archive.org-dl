@@ -183,14 +183,19 @@ struct NewDownloadView: View {
                     .buttonStyle(.plain)
                 }
                 Divider().frame(height: 16)
-                Button("All") { selectedFiles = Set(filteredFiles.map(\.name)) }
-                    .buttonStyle(.plain)
-                    .font(.caption)
-                    .help("Select every file currently shown.")
-                Button("None") { selectedFiles.removeAll() }
-                    .buttonStyle(.plain)
-                    .font(.caption)
-                    .help("Clear the current file selection.")
+                Button("Select All") {
+                    selectedFiles = Set(filteredFiles.map(\.name))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Select every file currently shown in the current filter.")
+                Button("Clear") {
+                    selectedFiles.removeAll()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(selectedFiles.isEmpty)
+                .help("Clear the current file selection.")
             }
             .padding(8)
             .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
@@ -287,27 +292,11 @@ struct NewDownloadView: View {
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
             Spacer()
-            Button("Select all") {
-                for file in filteredFiles where file.category == category {
-                    selectedFiles.insert(file.name)
-                }
-            }
-            .buttonStyle(.plain)
-            .font(.caption)
-            .help("Select all \(category.title.lowercased()) shown.")
-            Button("Clear") {
-                for file in filteredFiles where file.category == category {
-                    selectedFiles.remove(file.name)
-                }
-            }
-            .buttonStyle(.plain)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .help("Deselect all \(category.title.lowercased()).")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(Color(nsColor: .windowBackgroundColor))
+        .help(categoryDescription(category))
     }
 
     private func fileRow(_ file: ArchiveFile) -> some View {
