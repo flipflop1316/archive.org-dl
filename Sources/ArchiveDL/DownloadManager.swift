@@ -148,7 +148,7 @@ final class DownloadManager: ObservableObject {
         let name = (output as NSString).lastPathComponent
         let transfer = makeTransfer(name: name, sourceURL: url, identifier: item.identifier,
                                     outputPath: output, size: file.size, connections: connections, single: single)
-        transfers.insert(transfer, at: 0)
+        transfers.append(transfer)
         saveHistory()
         scheduleNext()
         return transfer.id
@@ -167,7 +167,7 @@ final class DownloadManager: ObservableObject {
         let identifier = LinkParser.identifier(from: normalized)
         let transfer = makeTransfer(name: finalName, sourceURL: normalized, identifier: identifier,
                                     outputPath: output, size: 0, connections: connections, single: single)
-        transfers.insert(transfer, at: 0)
+        transfers.append(transfer)
         saveHistory()
         scheduleNext()
         return transfer.id
@@ -182,15 +182,31 @@ final class DownloadManager: ObservableObject {
     func scheduleNext() {
         let maxActive = max(1, min(8, settings.maxActiveDownloads))
         while engines.count < maxActive {
-            let candidates = transfers.enumerated()
-                .filter { $0.element.state == .queued && tasks[$0.element.id] == nil }
-                .sorted { a, b in
-                    if a.element.addedAt != b.element.addedAt { return a.element.addedAt < b.element.addedAt }
-                    return a.offset < b.offset
-                }
-            guard let next = candidates.first else { break }
-            begin(next.element.id)
+            guard let next = QueueOrder.nextQueued(in: transfers),
+                  tasks[next] == nil else { break }
+            begin(next)
         }
+    }
+
+    func moveToTopOfQueue(_ id: UUID) {
+        guard let i = index(of: id), transfers[i].state == .queued else { return }
+        transfers = QueueOrder.movingToTop(transfers, id: id)
+        saveHistory()
+        scheduleNext()
+    }
+
+    func isFirstInQueue(_ id: UUID) -> Bool {
+        QueueOrder.nextQueued(in: transfers) == id
+    }
+
+    func queuePosition(of id: UUID) -> Int? {
+        let queuedIDs = transfers.filter { $0.state == .queued }.map(\.id)
+        guard let idx = queuedIDs.firstIndex(of: id) else { return nil }
+        return idx + 1
+    }
+
+    var queuedCount: Int {
+        transfers.filter { $0.state == .queued }.count
     }
 
     private func begin(_ id: UUID) {
@@ -237,12 +253,12 @@ final class DownloadManager: ObservableObject {
     func resume(_ id: UUID) {
         guard let i = index(of: id) else { return }
         if transfers[i].state == .paused || transfers[i].state == .failed {
-            var t = transfers[i]
+            var t = transfers.remove(at: i)
             t.state = .queued
             t.phase = "Queued"
             t.errorMessage = nil
             t.speed = 0
-            transfers[i] = t
+            transfers.insert(t, at: 0)
             saveHistory()
             scheduleNext()
         }

@@ -32,6 +32,10 @@ archive.org throttles each single connection to roughly 30 KB/s. ArchiveDL split
 
 You can also drag a link from a browser, a `.webloc` file, or a text file containing a link onto the app window, or onto the `ArchiveDL.app` icon.
 
+### Queue order
+
+Queued downloads are listed top to bottom in the **Queue** section, and the top item starts next when an active slot opens. Files selected together are queued in the same order they appear in the file list (grouped by type, then alphabetically). Right-click a queued download — or open it and click **Move to Top** — to prioritize it; resuming a paused/failed download also puts it at the top of the queue.
+
 ### Settings
 
 Open **ArchiveDL → Settings…** (⌘,) to change:

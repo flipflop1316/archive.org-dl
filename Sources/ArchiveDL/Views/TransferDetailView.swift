@@ -110,7 +110,10 @@ struct TransferDetailView: View {
                     .foregroundStyle(.red)
                     .textSelection(.enabled)
             } else if transfer.state == .queued {
-                Text("Waiting for an active download slot — \(manager.settings.maxActiveDownloads) download\(manager.settings.maxActiveDownloads == 1 ? "" : "s") can run at once.")
+                let position = manager.queuePosition(of: transfer.id)
+                Text(position == 1
+                     ? "Next in queue — starts as soon as an active download slot opens."
+                     : "Waiting in queue — \(manager.settings.maxActiveDownloads) download\(manager.settings.maxActiveDownloads == 1 ? "" : "s") can run at once.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if transfer.state == .paused {
@@ -134,7 +137,8 @@ struct TransferDetailView: View {
                 infoRow("Server", server)
             }
             if transfer.state == .queued {
-                infoRow("Queue", "Waiting — max \(manager.settings.maxActiveDownloads) active at once")
+                let position = manager.queuePosition(of: transfer.id) ?? 1
+                infoRow("Queue", "Position \(position) of \(manager.queuedCount) — max \(manager.settings.maxActiveDownloads) active at once")
             }
         }
         .padding(14)
@@ -162,9 +166,17 @@ struct TransferDetailView: View {
             switch transfer.state {
             case .queued:
                 Button {
+                    manager.moveToTopOfQueue(transfer.id)
+                } label: {
+                    Label("Move to Top", systemImage: "arrow.up.to.line")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(manager.isFirstInQueue(transfer.id))
+                .help("Move this download to the top of the queue so it starts next.")
+                Button {
                     manager.pause(transfer.id)
                 } label: {
-                    Label("Remove from queue", systemImage: "pause.fill")
+                    Label("Remove from Queue", systemImage: "pause.fill")
                 }
                 .help("Take this download out of the queue. You can resume it later.")
             case .downloading:

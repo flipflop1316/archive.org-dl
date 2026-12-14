@@ -300,6 +300,21 @@ struct Transfer: Identifiable, Codable {
     }
 }
 
+enum QueueOrder {
+    static func nextQueued(in transfers: [Transfer]) -> UUID? {
+        transfers.first { $0.state == .queued }?.id
+    }
+
+    static func movingToTop(_ transfers: [Transfer], id: UUID) -> [Transfer] {
+        guard let index = transfers.firstIndex(where: { $0.id == id }),
+              transfers[index].state == .queued else { return transfers }
+        var copy = transfers
+        let item = copy.remove(at: index)
+        copy.insert(item, at: 0)
+        return copy
+    }
+}
+
 enum ArchiveError: LocalizedError {
     case message(String)
     case http(status: Int, retryAfter: Double?, url: String)

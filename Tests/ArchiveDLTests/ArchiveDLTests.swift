@@ -52,6 +52,31 @@ private actor ConcurrencyTracker {
     func peak() -> Int { maxSeen }
 }
 
+final class QueueOrderTests: XCTestCase {
+    private func makeTransfer(_ name: String, state: TransferState) -> Transfer {
+        Transfer(id: UUID(), name: name, sourceURL: "", identifier: nil, outputPath: name,
+                 state: state, phase: state.rawValue)
+    }
+
+    func testNextQueuedIsTopOfQueue() {
+        let a = makeTransfer("a", state: .downloading)
+        let b = makeTransfer("b", state: .queued)
+        let c = makeTransfer("c", state: .queued)
+        let list = [a, b, c]
+        XCTAssertEqual(QueueOrder.nextQueued(in: list), b.id)
+        XCTAssertEqual(QueueOrder.movingToTop(list, id: c.id).map(\.name), ["c", "a", "b"])
+        XCTAssertEqual(QueueOrder.nextQueued(in: QueueOrder.movingToTop(list, id: c.id)), c.id)
+    }
+
+    func testMoveToTopIgnoresNonQueuedAndMissing() {
+        let a = makeTransfer("a", state: .downloading)
+        let b = makeTransfer("b", state: .completed)
+        let list = [a, b]
+        XCTAssertEqual(QueueOrder.movingToTop(list, id: b.id).map(\.name), ["a", "b"])
+        XCTAssertEqual(QueueOrder.movingToTop(list, id: UUID()).map(\.name), ["a", "b"])
+    }
+}
+
 final class RequestLimiterTests: XCTestCase {
     func testLimitsConcurrentRequests() async {
         let limiter = RequestLimiter(limit: 2)

@@ -5,12 +5,22 @@ struct TransferSidebar: View {
     @EnvironmentObject private var manager: DownloadManager
     @Binding var selection: UUID?
 
-    private var active: [Transfer] {
-        manager.transfers.filter { $0.state != .completed }
+    private var downloading: [Transfer] {
+        manager.transfers.filter { $0.state == .downloading }
+    }
+
+    private var queued: [Transfer] {
+        manager.transfers.filter { $0.state == .queued }
+    }
+
+    private var pausedOrFailed: [Transfer] {
+        manager.transfers.filter { $0.state == .paused || $0.state == .failed }
     }
 
     private var history: [Transfer] {
-        manager.transfers.filter { $0.state == .completed }
+        manager.transfers
+            .filter { $0.state == .completed }
+            .sorted { ($0.completedAt ?? $0.addedAt) > ($1.completedAt ?? $1.addedAt) }
     }
 
     var body: some View {
@@ -31,9 +41,27 @@ struct TransferSidebar: View {
                 .padding(.vertical, 24)
                 .listRowSeparator(.hidden)
             }
-            if !active.isEmpty {
-                Section("Transfers") {
-                    ForEach(active) { transfer in
+            if !downloading.isEmpty {
+                Section("Downloading") {
+                    ForEach(downloading) { transfer in
+                        TransferRow(transfer: transfer)
+                            .tag(transfer.id)
+                            .contextMenu { contextMenu(for: transfer) }
+                    }
+                }
+            }
+            if !queued.isEmpty {
+                Section("Queue") {
+                    ForEach(Array(queued.enumerated()), id: \.element.id) { index, transfer in
+                        TransferRow(transfer: transfer, queuePosition: index + 1)
+                            .tag(transfer.id)
+                            .contextMenu { contextMenu(for: transfer) }
+                    }
+                }
+            }
+            if !pausedOrFailed.isEmpty {
+                Section("Paused & Failed") {
+                    ForEach(pausedOrFailed) { transfer in
                         TransferRow(transfer: transfer)
                             .tag(transfer.id)
                             .contextMenu { contextMenu(for: transfer) }
@@ -53,7 +81,9 @@ struct TransferSidebar: View {
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom) {
             HStack {
-                Text("\(manager.transfers.count) total")
+                Text(manager.queuedCount > 0
+                     ? "\(manager.queuedCount) queued · \(manager.transfers.count) total"
+                     : "\(manager.transfers.count) total")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -75,7 +105,9 @@ struct TransferSidebar: View {
     private func contextMenu(for transfer: Transfer) -> some View {
         switch transfer.state {
         case .queued:
-            Button("Remove from queue") { manager.pause(transfer.id) }
+            Button("Move to Top of Queue") { manager.moveToTopOfQueue(transfer.id) }
+                .disabled(manager.isFirstInQueue(transfer.id))
+            Button("Remove from Queue") { manager.pause(transfer.id) }
         case .downloading:
             Button("Pause") { manager.pause(transfer.id) }
         case .paused, .failed:
@@ -92,6 +124,7 @@ struct TransferSidebar: View {
 
 struct TransferRow: View {
     let transfer: Transfer
+    var queuePosition: Int? = nil
 
     private var iconName: String {
         switch transfer.state {
@@ -116,6 +149,9 @@ struct TransferRow: View {
     private var subtitle: String {
         switch transfer.state {
         case .queued:
+            if let queuePosition {
+                return queuePosition == 1 ? "Next in queue" : "Queue position \(queuePosition)"
+            }
             return "Queued"
         case .downloading:
             let pct = String(format: "%.1f%%", transfer.progressFraction * 100)
@@ -157,7 +193,7 @@ struct TransferRow: View {
 
     private var helpText: String {
         switch transfer.state {
-        case .queued: return "Waiting for an active download slot. Click for details."
+        case .queued: return "Waiting in the queue. Right-click to move it to the top."
         case .downloading: return "Active download. Click for details and controls."
         case .paused: return "Paused. Partial data is kept for resume. Click for details."
         case .failed: return "Download failed. Click to see the error and retry."

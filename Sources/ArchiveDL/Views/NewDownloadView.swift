@@ -480,8 +480,11 @@ struct NewDownloadView: View {
     private func downloadSelected() {
         guard let item else { return }
         let dest = destinationDir.isEmpty ? settings.defaultSaveDir : destinationDir
-        let selected = item.files.filter { selectedFiles.contains($0.name) }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        let selectedSet = selectedFiles
+        let selected = FileCategory.allCases.flatMap { category in
+            item.files.filter { selectedSet.contains($0.name) && $0.category == category }
+                .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        }
         guard !selected.isEmpty else { return }
         for file in selected {
             manager.addItemDownload(item: item, file: file, destination: dest,
