@@ -22,6 +22,8 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/ArchiveDL"
 chmod +x "$APP/Contents/MacOS/ArchiveDL"
+# Strip local build paths / debug symbols so release builds don't expose developer paths
+strip -x "$APP/Contents/MacOS/ArchiveDL" >/dev/null 2>&1 || true
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
 if [ -f "$ROOT/Resources/AppIcon.icns" ]; then
   cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
