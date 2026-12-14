@@ -121,9 +121,16 @@ struct TransferDetailView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if transfer.state == .completed, let completedAt = transfer.completedAt {
-                Text("Finished \(completedAt.formatted(date: .abbreviated, time: .shortened))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Text("Finished \(completedAt.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if transfer.checksumVerified == true {
+                        Label("Checksum verified", systemImage: "checkmark.seal.fill")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                    }
+                }
             }
         }
     }
@@ -136,6 +143,12 @@ struct TransferDetailView: View {
             if let server = transfer.serverDescription {
                 infoRow("Server", server)
             }
+            if let status = checksumText(for: transfer) {
+                infoRow("Checksum", status)
+            }
+            if let partial = partialText(for: transfer) {
+                infoRow("Partial data", partial)
+            }
             if transfer.state == .queued {
                 let position = manager.queuePosition(of: transfer.id) ?? 1
                 infoRow("Queue", "Position \(position) of \(manager.queuedCount) — max \(manager.settings.maxActiveDownloads) active at once")
@@ -144,6 +157,20 @@ struct TransferDetailView: View {
         .padding(14)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor), lineWidth: 0.5))
+    }
+
+    private func checksumText(for transfer: Transfer) -> String? {
+        guard let expected = transfer.expectedMD5 else { return nil }
+        if transfer.state == .completed {
+            return transfer.checksumVerified == true ? "Verified (\(expected.prefix(8))…)" : "Not verified"
+        }
+        return "Will verify MD5 (\(expected.prefix(8))…)"
+    }
+
+    private func partialText(for transfer: Transfer) -> String? {
+        guard transfer.state == .paused || transfer.state == .failed else { return nil }
+        let size = manager.partialFilesSize(for: transfer.id)
+        return size > 0 ? humanBytes(size) : nil
     }
 
     private func infoRow(_ label: String, _ value: String) -> some View {
@@ -196,15 +223,21 @@ struct TransferDetailView: View {
                 .help("Continue downloading from the saved partial data.")
             case .completed:
                 Button {
+                    NSWorkspace.shared.open(URL(fileURLWithPath: transfer.outputPath))
+                } label: {
+                    Label("Open", systemImage: "doc")
+                }
+                .buttonStyle(.borderedProminent)
+                .help("Open the downloaded file with its default app.")
+                Button {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: transfer.outputPath)])
                 } label: {
                     Label("Reveal in Finder", systemImage: "folder")
                 }
-                .buttonStyle(.borderedProminent)
                 .help("Show the saved file in Finder.")
             }
             Button(role: .destructive) {
-                manager.remove(transfer.id)
+                RemovalPrompt.confirm(transfer: transfer, manager: manager)
             } label: {
                 Label("Remove", systemImage: "trash")
             }

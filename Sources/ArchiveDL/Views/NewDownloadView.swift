@@ -14,6 +14,7 @@ struct NewDownloadView: View {
     @State private var selectedFiles: Set<String> = []
     @State private var searchText = ""
     @State private var selectedCategory: FileCategory?
+    @State private var sortOption: FileSort = .nameAscending
     @State private var imageDimensions: [String: String] = [:]
     @State private var destinationDir = ""
     @State private var connections = DownloadConstants.defaultConnections
@@ -37,12 +38,31 @@ struct NewDownloadView: View {
     private var filteredFiles: [ArchiveFile] {
         guard let item else { return [] }
         let query = searchText.trimmingCharacters(in: .whitespaces)
-        return item.files
-            .filter { file in
-                (query.isEmpty || file.name.localizedCaseInsensitiveContains(query)) &&
-                (selectedCategory == nil || file.category == selectedCategory)
+        let filtered = item.files.filter { file in
+            (query.isEmpty || file.name.localizedCaseInsensitiveContains(query)) &&
+            (selectedCategory == nil || file.category == selectedCategory)
+        }
+        return sortFiles(filtered)
+    }
+
+    private func sortFiles(_ files: [ArchiveFile]) -> [ArchiveFile] {
+        files.sorted { a, b in
+            switch sortOption {
+            case .nameAscending:
+                return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+            case .nameDescending:
+                return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedDescending
+            case .sizeDescending:
+                return a.size != b.size ? a.size > b.size : a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+            case .sizeAscending:
+                return a.size != b.size ? a.size < b.size : a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
             }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        }
+    }
+
+    private var selectedTotalBytes: Int64 {
+        guard let item else { return 0 }
+        return item.files.filter { selectedFiles.contains($0.name) }.reduce(0) { $0 + $1.size }
     }
 
     private var groupedFiles: [FileGroup] {
@@ -151,9 +171,27 @@ struct NewDownloadView: View {
     }
 
     private func itemSection(_ item: ArchiveItem) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 14) {
+                AsyncImage(url: item.thumbnailURL) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image.resizable().scaledToFill()
+                    case .failure:
+                        Image(systemName: "photo")
+                            .font(.title2)
+                            .foregroundStyle(.secondary)
+                    default:
+                        ProgressView().controlSize(.small)
+                    }
+                }
+                .frame(width: 96, height: 96)
+                .background(Color(nsColor: .controlBackgroundColor))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor), lineWidth: 0.5))
+                .help("Item thumbnail from archive.org.")
+
+                VStack(alignment: .leading, spacing: 3) {
                     Text(item.title ?? item.identifier)
                         .font(.headline)
                         .lineLimit(2)
@@ -161,8 +199,21 @@ struct NewDownloadView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
+                    if let meta = metadataLine(for: item) {
+                        Text(meta)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    if let description = item.itemDescription, !description.isEmpty {
+                        Text(description)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(3)
+                            .help(description)
+                    }
                 }
-                Spacer()
+                Spacer(minLength: 8)
                 Text("\(item.files.count) files")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -181,6 +232,8 @@ struct NewDownloadView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Clear file filter")
+                    .help("Clear the file name filter.")
                 }
                 Divider().frame(height: 16)
                 Button("Select All") {
@@ -200,6 +253,27 @@ struct NewDownloadView: View {
             .padding(8)
             .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor), lineWidth: 0.5))
+
+            HStack(spacing: 8) {
+                Text("Sort")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Picker("Sort files", selection: $sortOption) {
+                    ForEach(FileSort.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(width: 170)
+                .help("Choose how files are ordered within each file type.")
+                Spacer()
+                Text(selectedFiles.isEmpty
+                     ? "Nothing selected"
+                     : "\(selectedFiles.count) selected · \(humanBytes(selectedTotalBytes))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
@@ -267,6 +341,13 @@ struct NewDownloadView: View {
         }
         .buttonStyle(.plain)
         .help(category == nil ? "Show all file types." : "\(categoryDescription(category!)) (\(count) files)")
+    }
+
+    private func metadataLine(for item: ArchiveItem) -> String? {
+        var parts: [String] = []
+        if let creator = item.creator, !creator.isEmpty { parts.append(creator) }
+        if let date = item.date, !date.isEmpty { parts.append(date) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private func categoryDescription(_ category: FileCategory) -> String {
@@ -454,6 +535,11 @@ struct NewDownloadView: View {
             .disabled(selectedFiles.isEmpty || isLoading)
             .keyboardShortcut(.defaultAction)
             .help("Add the selected files to the download list. Extra downloads wait in the queue.")
+            Button("Download All") {
+                downloadFiles(item?.files ?? [])
+            }
+            .disabled((item?.files.isEmpty ?? true) || isLoading)
+            .help("Add every file in this item to the download queue.")
             if let addedMessage {
                 Text(addedMessage)
                     .font(.callout)
@@ -479,11 +565,16 @@ struct NewDownloadView: View {
 
     private func downloadSelected() {
         guard let item else { return }
-        let dest = destinationDir.isEmpty ? settings.defaultSaveDir : destinationDir
         let selectedSet = selectedFiles
+        downloadFiles(item.files.filter { selectedSet.contains($0.name) })
+        selectedFiles.removeAll()
+    }
+
+    private func downloadFiles(_ files: [ArchiveFile]) {
+        guard let item, !files.isEmpty else { return }
+        let dest = destinationDir.isEmpty ? settings.defaultSaveDir : destinationDir
         let selected = FileCategory.allCases.flatMap { category in
-            item.files.filter { selectedSet.contains($0.name) && $0.category == category }
-                .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            sortFiles(files.filter { $0.category == category })
         }
         guard !selected.isEmpty else { return }
         for file in selected {
@@ -491,7 +582,6 @@ struct NewDownloadView: View {
                                     connections: connections, single: singleConnection)
         }
         addedMessage = selected.count == 1 ? "Added to downloads" : "\(selected.count) downloads added"
-        selectedFiles.removeAll()
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
             if addedMessage != nil { addedMessage = nil }
         }
@@ -545,4 +635,19 @@ private struct FileGroup: Identifiable {
     let category: FileCategory
     let files: [ArchiveFile]
     var id: FileCategory { category }
+}
+
+enum FileSort: String, CaseIterable, Identifiable {
+    case nameAscending, nameDescending, sizeDescending, sizeAscending
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .nameAscending: return "Name (A–Z)"
+        case .nameDescending: return "Name (Z–A)"
+        case .sizeDescending: return "Size (largest first)"
+        case .sizeAscending: return "Size (smallest first)"
+        }
+    }
 }

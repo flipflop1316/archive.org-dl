@@ -80,13 +80,27 @@ struct TransferSidebar: View {
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom) {
-            HStack {
+            HStack(spacing: 8) {
                 Text(manager.queuedCount > 0
                      ? "\(manager.queuedCount) queued · \(manager.transfers.count) total"
                      : "\(manager.transfers.count) total")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
+                Menu("Actions") {
+                    Button("Pause All") { manager.pauseAll() }
+                        .disabled(!manager.transfers.contains { $0.state == .downloading || $0.state == .queued })
+                    Button("Resume All") { manager.resumeAll() }
+                        .disabled(!manager.transfers.contains { $0.state == .paused || $0.state == .failed })
+                    Button("Retry Failed") { manager.retryFailed() }
+                        .disabled(!manager.transfers.contains { $0.state == .failed })
+                    Divider()
+                    Button("Clear Completed History") { manager.clearHistory() }
+                        .disabled(history.isEmpty)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Bulk actions for downloads and history.")
                 Button("Clear History") {
                     manager.clearHistory()
                 }
@@ -94,6 +108,7 @@ struct TransferSidebar: View {
                 .controlSize(.small)
                 .disabled(history.isEmpty)
                 .help("Remove completed downloads from the list. Files on disk are kept.")
+                .accessibilityLabel("Clear History")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -113,12 +128,15 @@ struct TransferSidebar: View {
         case .paused, .failed:
             Button("Resume") { manager.resume(transfer.id) }
         case .completed:
+            Button("Open") {
+                NSWorkspace.shared.open(URL(fileURLWithPath: transfer.outputPath))
+            }
             Button("Reveal in Finder") {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: transfer.outputPath)])
             }
         }
         Divider()
-        Button("Remove", role: .destructive) { manager.remove(transfer.id) }
+        Button("Remove", role: .destructive) { RemovalPrompt.confirm(transfer: transfer, manager: manager) }
     }
 }
 

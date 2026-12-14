@@ -149,6 +149,79 @@ final class MediaInfoTests: XCTestCase {
     }
 }
 
+final class ChecksumTests: XCTestCase {
+    private var tempDir: URL!
+
+    override func setUpWithError() throws {
+        tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    func testMD5KnownVector() throws {
+        let url = tempDir.appendingPathComponent("abc.txt")
+        try Data("abc".utf8).write(to: url)
+        XCTAssertEqual(try Checksum.md5(ofFileAt: url.path), "900150983cd24fb0d6963f7d28e17f72")
+        XCTAssertTrue(Checksum.verify(fileAt: url.path, expectedMD5: "900150983cd24fb0d6963f7d28e17f72"))
+        XCTAssertTrue(Checksum.verify(fileAt: url.path, expectedMD5: nil))
+        XCTAssertFalse(Checksum.verify(fileAt: url.path, expectedMD5: "deadbeef"))
+    }
+
+    func testAssemblerChecksumMismatchKeepsParts() throws {
+        let part = tempDir.appendingPathComponent("out.part0000")
+        try Data("abc".utf8).write(to: part)
+        let output = tempDir.appendingPathComponent("out.bin").path
+        XCTAssertThrowsError(try FileAssembler.assemble(output: output, parts: [part.path], size: 3,
+                                                        expectedMD5: "00000000000000000000000000000000"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: output))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: part.path))
+    }
+
+    func testPartialFilesDiscoveryAndDeletion() throws {
+        let output = tempDir.appendingPathComponent("movie.mp4").path
+        let p0 = output + ".part0000"
+        let ctrl = output + ".parts.json"
+        try Data(repeating: 1, count: 10).write(to: URL(fileURLWithPath: p0))
+        try Data("{}".utf8).write(to: URL(fileURLWithPath: ctrl))
+        XCTAssertTrue(PartialFiles.exists(for: output))
+        XCTAssertEqual(Set(PartialFiles.paths(for: output)), Set([p0, ctrl]))
+        XCTAssertEqual(PartialFiles.totalSize(for: output), 12)
+        PartialFiles.delete(for: output)
+        XCTAssertFalse(PartialFiles.exists(for: output))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: p0))
+    }
+
+    func testDiskSpaceReportsAvailableCapacity() {
+        let available = DiskSpace.availableBytes(forDirectory: tempDir.path)
+        XCTAssertNotNil(available)
+        XCTAssertGreaterThan(available ?? 0, 0)
+        XCTAssertTrue(DiskSpace.hasSpace(forDirectory: tempDir.path, needed: 1024))
+    }
+}
+
+final class MetadataAndUpdatesTests: XCTestCase {
+    func testCleanDescriptionStripsHTMLAndEntities() {
+        let raw = "<p>Hello &amp; welcome</p>\n\n  <b>world</b> &#39;test&#39;"
+        XCTAssertEqual(ArchiveClient.cleanDescription(raw), "Hello & welcome world 'test'")
+    }
+
+    func testVersionComparison() {
+        XCTAssertTrue(UpdateChecker.isNewer("v1.2.0", than: "1.1.0"))
+        XCTAssertTrue(UpdateChecker.isNewer("1.10.0", than: "1.9.9"))
+        XCTAssertFalse(UpdateChecker.isNewer("v1.1.0", than: "1.1.0"))
+        XCTAssertFalse(UpdateChecker.isNewer("1.0.9", than: "1.1.0"))
+    }
+
+    func testCustomSchemeLinkExtraction() {
+        let link = URL(string: "archivedl://open?url=https%3A%2F%2Farchive.org%2Fdetails%2Fdemo")!
+        XCTAssertEqual(AppDelegate.linkFromCustomScheme(link), "https://archive.org/details/demo")
+        XCTAssertNil(AppDelegate.linkFromCustomScheme(URL(string: "archivedl://open")!))
+    }
+}
+
 final class ChunkPlannerTests: XCTestCase {
     func testSmallFileIsSingleChunk() {
         let chunks = DownloadPlanner.planChunks(size: 1024)

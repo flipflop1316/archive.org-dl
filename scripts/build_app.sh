@@ -4,9 +4,14 @@ cd "$(dirname "$0")/.."
 ROOT="$PWD"
 APP="$ROOT/ArchiveDL.app"
 
-echo "Building ArchiveDL (release)…"
-swift build -c release --product ArchiveDL
-BIN_DIR="$(swift build -c release --show-bin-path)"
+echo "Building ArchiveDL (release, universal)…"
+if swift build -c release --arch arm64 --arch x86_64 --product ArchiveDL; then
+  BIN_DIR="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
+else
+  echo "Universal build failed; falling back to native architecture…"
+  swift build -c release --product ArchiveDL
+  BIN_DIR="$(swift build -c release --show-bin-path)"
+fi
 BIN="$BIN_DIR/ArchiveDL"
 if [ ! -x "$BIN" ]; then
   echo "error: built binary not found at $BIN" >&2

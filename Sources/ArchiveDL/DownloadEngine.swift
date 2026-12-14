@@ -30,7 +30,8 @@ final class ProgressCounter: @unchecked Sendable {
 }
 
 enum FileAssembler {
-    static func assemble(output: String, parts: [String], size: Int64, blockSize: Int = 1 << 20) throws {
+    static func assemble(output: String, parts: [String], size: Int64, expectedMD5: String? = nil,
+                         blockSize: Int = 1 << 20) throws {
         let tmp = output + ".assembling"
         try? FileManager.default.removeItem(atPath: tmp)
         guard FileManager.default.createFile(atPath: tmp, contents: nil) else {
@@ -62,6 +63,13 @@ enum FileAssembler {
         guard total == size else {
             try? FileManager.default.removeItem(atPath: tmp)
             throw ArchiveError.message("Assembled size mismatch (expected \(size) bytes, got \(total)); parts kept")
+        }
+        if let expectedMD5, !expectedMD5.isEmpty {
+            let actual = (try? Checksum.md5(ofFileAt: tmp)) ?? ""
+            if actual.caseInsensitiveCompare(expectedMD5) != .orderedSame {
+                try? FileManager.default.removeItem(atPath: tmp)
+                throw ArchiveError.message("Checksum mismatch — the download did not match archive.org's MD5; parts kept for a retry.")
+            }
         }
         if FileManager.default.fileExists(atPath: output) {
             try FileManager.default.removeItem(atPath: output)
@@ -269,6 +277,8 @@ final class DownloadEngine: @unchecked Sendable {
     let outputPath: String
     let connections: Int
     let singleConnection: Bool
+    let expectedMD5: String?
+    let bandwidthLimitBytesPerSecond: Double?
 
     private let progress = ProgressCounter()
     private let stateLock = NSLock()
@@ -280,11 +290,14 @@ final class DownloadEngine: @unchecked Sendable {
     private var _cancelled = false
     private var activeFetchers: [ObjectIdentifier: SegmentFetcher] = [:]
 
-    init(sourceURL: String, outputPath: String, connections: Int, singleConnection: Bool) {
+    init(sourceURL: String, outputPath: String, connections: Int, singleConnection: Bool,
+         expectedMD5: String? = nil, bandwidthLimitBytesPerSecond: Double? = nil) {
         self.sourceURL = sourceURL
         self.outputPath = outputPath
         self.connections = max(1, connections)
         self.singleConnection = singleConnection
+        self.expectedMD5 = expectedMD5
+        self.bandwidthLimitBytesPerSecond = bandwidthLimitBytesPerSecond
     }
 
     var isCancelled: Bool {
@@ -365,14 +378,22 @@ final class DownloadEngine: @unchecked Sendable {
         setTotal(totalSize ?? 0)
         setRangesSupported(probed.rangesOK)
         if let size = totalSize, let existing = fileSize(atPath: outputPath), existing == size {
-            progress.reset(size)
-            setInitial(size)
-            setPhase("Done")
-            return TransferResult(finalURL: finalURL, outputPath: outputPath, size: size, alreadyDownloaded: true)
+            if expectedMD5 == nil || Checksum.verify(fileAt: outputPath, expectedMD5: expectedMD5) {
+                progress.reset(size)
+                setInitial(size)
+                setPhase("Done")
+                return TransferResult(finalURL: finalURL, outputPath: outputPath, size: size,
+                                      alreadyDownloaded: true, checksumVerified: expectedMD5 != nil ? true : nil)
+            }
+            try? FileManager.default.removeItem(atPath: outputPath)
         }
         let parent = (outputPath as NSString).deletingLastPathComponent
         if !parent.isEmpty {
             try FileManager.default.createDirectory(atPath: parent, withIntermediateDirectories: true)
+        }
+        if let size = totalSize, !DiskSpace.hasSpace(forDirectory: parent, needed: size) {
+            let available = DiskSpace.availableBytes(forDirectory: parent).map(humanBytes) ?? "unknown"
+            throw ArchiveError.message("Not enough disk space — need \(humanBytes(size)) but only \(available) is available.")
         }
         guard let size = totalSize, probed.rangesOK, !singleConnection else {
             setPhase("Downloading")
@@ -424,7 +445,7 @@ final class DownloadEngine: @unchecked Sendable {
 
         await withTaskGroup(of: Void.self) { group in
             for _ in 0..<workerCount {
-                group.addTask { [self] in
+                group.addTask { [self, workerCount] in
                     while true {
                         if self.isCancelled || Task.isCancelled { return }
                         guard let idx = await queue.next() else { return }
@@ -432,7 +453,7 @@ final class DownloadEngine: @unchecked Sendable {
                         while true {
                             if self.isCancelled || Task.isCancelled { return }
                             do {
-                                try await self.fetchChunk(urls: urls, range: chunks[idx], partPath: parts[idx])
+                                try await self.fetchChunk(urls: urls, range: chunks[idx], partPath: parts[idx], workerCount: workerCount)
                                 break
                             } catch {
                                 if self.isCancelled || Task.isCancelled { return }
@@ -457,51 +478,74 @@ final class DownloadEngine: @unchecked Sendable {
             throw ArchiveError.message("Download failed: \(first) (parts kept for resume)")
         }
         setPhase("Assembling")
-        try FileAssembler.assemble(output: outputPath, parts: parts, size: size)
+        try FileAssembler.assemble(output: outputPath, parts: parts, size: size, expectedMD5: expectedMD5)
         try? FileManager.default.removeItem(atPath: ctrl)
         setPhase("Done")
-        return TransferResult(finalURL: finalURL, outputPath: outputPath, size: size, alreadyDownloaded: false)
+        return TransferResult(finalURL: finalURL, outputPath: outputPath, size: size,
+                              alreadyDownloaded: false, checksumVerified: expectedMD5 != nil ? true : nil)
     }
 
     private func runSingle(finalURL: String, knownSize: Int64?) async throws -> TransferResult {
         let part = outputPath + ".part"
-        try? FileManager.default.removeItem(atPath: part)
-        guard FileManager.default.createFile(atPath: part, contents: nil) else {
-            throw ArchiveError.message("Cannot create \(part)")
-        }
         guard let url = URL(string: finalURL) else {
             throw ArchiveError.message("Invalid URL: \(finalURL)")
         }
         var request = URLRequest(url: url)
         request.setValue(DownloadConstants.userAgent, forHTTPHeaderField: "User-Agent")
-        let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: part))
-        let fetcher = SegmentFetcher(fileHandle: handle, onBytes: { [progress] n in progress.add(n) },
-                                     deadline: 0, expectRange: false)
-        register(fetcher)
-        let outcome = await fetcher.fetch(request)
-        unregister(fetcher)
-        try? handle.close()
-        switch outcome {
-        case .success(let written):
-            if isCancelled || Task.isCancelled {
-                try? FileManager.default.removeItem(atPath: part)
-                throw ArchiveError.cancelled
-            }
-            if FileManager.default.fileExists(atPath: outputPath) {
-                try FileManager.default.removeItem(atPath: outputPath)
-            }
-            try FileManager.default.moveItem(atPath: part, toPath: outputPath)
-            setPhase("Done")
-            return TransferResult(finalURL: finalURL, outputPath: outputPath,
-                                  size: written > 0 ? written : (knownSize ?? 0), alreadyDownloaded: false)
-        case .failure(let error, _, _, _):
+        var lastError: Error = ArchiveError.message("Download failed")
+
+        for attempt in 1...DownloadConstants.maxTries {
             if isCancelled || Task.isCancelled { throw ArchiveError.cancelled }
             try? FileManager.default.removeItem(atPath: part)
-            throw error
+            guard FileManager.default.createFile(atPath: part, contents: nil) else {
+                throw ArchiveError.message("Cannot create \(part)")
+            }
+            let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: part))
+            let fetcher = SegmentFetcher(fileHandle: handle, onBytes: { [progress] n in progress.add(n) },
+                                         deadline: 0, expectRange: false)
+            register(fetcher)
+            await GlobalBackoff.shared.waitIfNeeded()
+            await GlobalConnectionLimiter.shared.acquire()
+            let outcome = await fetcher.fetch(request)
+            await GlobalConnectionLimiter.shared.release()
+            unregister(fetcher)
+            try? handle.close()
+
+            switch outcome {
+            case .success(let written):
+                if isCancelled || Task.isCancelled {
+                    try? FileManager.default.removeItem(atPath: part)
+                    throw ArchiveError.cancelled
+                }
+                if let expectedMD5, !expectedMD5.isEmpty,
+                   !Checksum.verify(fileAt: part, expectedMD5: expectedMD5) {
+                    try? FileManager.default.removeItem(atPath: part)
+                    throw ArchiveError.message("Checksum mismatch — the download did not match archive.org's MD5.")
+                }
+                if FileManager.default.fileExists(atPath: outputPath) {
+                    try? FileManager.default.removeItem(atPath: outputPath)
+                }
+                try FileManager.default.moveItem(atPath: part, toPath: outputPath)
+                setPhase("Done")
+                return TransferResult(finalURL: finalURL, outputPath: outputPath,
+                                      size: written > 0 ? written : (knownSize ?? 0), alreadyDownloaded: false,
+                                      checksumVerified: expectedMD5 != nil ? true : nil)
+            case .failure(let error, _, let status, let retryAfter):
+                try? FileManager.default.removeItem(atPath: part)
+                if isCancelled || Task.isCancelled { throw ArchiveError.cancelled }
+                lastError = error
+                if attempt >= DownloadConstants.maxTries { throw error }
+                let hint = (status == 429 || status == 503) ? retryAfter : nil
+                if status == 429 || status == 503 {
+                    await GlobalBackoff.shared.trigger(seconds: hint ?? min(pow(2.0, Double(attempt)), 30.0))
+                }
+                try await sleepBackoff(attempt: attempt, retryAfter: hint)
+            }
         }
+        throw lastError
     }
 
-    private func fetchChunk(urls: [String], range: ByteRange, partPath: String) async throws {
+    private func fetchChunk(urls: [String], range: ByteRange, partPath: String, workerCount: Int) async throws {
         let expected = range.length
         var have = fileSize(atPath: partPath) ?? 0
         if have > expected {
@@ -535,9 +579,18 @@ final class DownloadEngine: @unchecked Sendable {
             request.setValue("bytes=\(pos)-\(segEnd)", forHTTPHeaderField: "Range")
             let fetcher = SegmentFetcher(fileHandle: handle, onBytes: { n in progress.add(n) },
                                          deadline: DownloadConstants.segmentDeadline, expectRange: true)
+            await GlobalBackoff.shared.waitIfNeeded()
+            if isCancelled || Task.isCancelled { throw ArchiveError.cancelled }
+            await GlobalConnectionLimiter.shared.acquire()
+            if isCancelled || Task.isCancelled {
+                await GlobalConnectionLimiter.shared.release()
+                throw ArchiveError.cancelled
+            }
             register(fetcher)
+            let segmentStart = Date()
             let outcome = await fetcher.fetch(request)
             unregister(fetcher)
+            await GlobalConnectionLimiter.shared.release()
 
             switch outcome {
             case .success(let bytes):
@@ -551,6 +604,14 @@ final class DownloadEngine: @unchecked Sendable {
                     try await sleepBackoff(attempt: attempt, retryAfter: nil)
                 } else {
                     attempt = 0
+                    if let limit = bandwidthLimitBytesPerSecond, limit > 0 {
+                        let perWorker = limit / Double(max(1, workerCount))
+                        let target = Double(bytes) / perWorker
+                        let elapsed = Date().timeIntervalSince(segmentStart)
+                        if elapsed < target {
+                            try await Task.sleep(nanoseconds: UInt64((target - elapsed) * 1_000_000_000))
+                        }
+                    }
                 }
             case .failure(let error, let written, let status, let retryAfter):
                 pos += written
@@ -562,6 +623,9 @@ final class DownloadEngine: @unchecked Sendable {
                 idx += 1
                 if attempt >= DownloadConstants.maxTries { throw error }
                 let hint = (status == 429 || status == 503) ? retryAfter : nil
+                if status == 429 || status == 503 {
+                    await GlobalBackoff.shared.trigger(seconds: hint ?? min(pow(2.0, Double(attempt)), 30.0))
+                }
                 try await sleepBackoff(attempt: attempt, retryAfter: hint)
             }
         }
@@ -569,7 +633,7 @@ final class DownloadEngine: @unchecked Sendable {
     }
 
     private func sleepBackoff(attempt: Int, retryAfter: Double?) async throws {
-        var delay = min(pow(2.0, Double(attempt)), 30.0)
+        var delay = min(pow(2.0, Double(attempt)), 30.0) * Double.random(in: 0.85...1.15)
         if let retryAfter {
             delay = max(delay, min(retryAfter, 120.0))
         }

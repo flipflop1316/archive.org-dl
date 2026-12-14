@@ -24,6 +24,23 @@ final class NetworkIntegrationTests: XCTestCase {
         XCTAssertNotNil(video.width)
         XCTAssertGreaterThan(video.height ?? 0, 0)
         XCTAssertNotNil(video.length)
+        XCTAssertNotNil(video.md5)
+        XCTAssertNotNil(item.thumbnailURL)
+    }
+
+    func testMultiChunkDownloadVerifiesMD5() async throws {
+        try requireNetwork()
+        let item = try await ArchiveClient.fetchItem(identifier: identifier)
+        let file = try XCTUnwrap(item.files.first { $0.name.hasSuffix(".mp4") })
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let output = dir.appendingPathComponent(file.baseName).path
+        let url = LinkParser.downloadURL(identifier: identifier, file: file.name)
+        let engine = DownloadEngine(sourceURL: url, outputPath: output, connections: 4,
+                                    singleConnection: false, expectedMD5: file.md5)
+        let result = try await engine.run()
+        XCTAssertEqual(result.checksumVerified, true)
+        XCTAssertEqual(fileSize(atPath: output), file.size)
     }
 
     func testImageDimensionProbe() async throws {

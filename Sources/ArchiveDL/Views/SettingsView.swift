@@ -8,27 +8,25 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section("Downloads") {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text("Default save folder")
-                            .frame(width: 160, alignment: .leading)
-                        Text(settings.defaultSaveDir)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .help("New downloads start with this folder preselected.")
-                        Button("Choose…") { chooseFolder() }
-                            .help("Pick the default folder where downloaded files are saved.")
-                        Button("Downloads") { setDownloadsFolder() }
-                            .help("Use your macOS Downloads folder as the default.")
-                    }
+                HStack(spacing: 8) {
+                    Text("Default save folder")
+                        .frame(width: 190, alignment: .leading)
+                    Text(settings.defaultSaveDir)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .help("New downloads start with this folder preselected.")
+                    Button("Choose…") { chooseFolder() }
+                        .help("Pick the default folder where downloaded files are saved.")
+                    Button("Downloads") { setDownloadsFolder() }
+                        .help("Use your macOS Downloads folder as the default.")
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
                         Text("Connections per download")
-                            .frame(width: 180, alignment: .leading)
+                            .frame(width: 190, alignment: .leading)
                         TextField("", value: $settings.defaultConnections, format: .number)
                             .textFieldStyle(.roundedBorder)
                             .multilineTextAlignment(.trailing)
@@ -47,7 +45,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
                         Text("Max active downloads at once")
-                            .frame(width: 180, alignment: .leading)
+                            .frame(width: 190, alignment: .leading)
                         TextField("", value: $settings.maxActiveDownloads, format: .number)
                             .textFieldStyle(.roundedBorder)
                             .multilineTextAlignment(.trailing)
@@ -63,6 +61,79 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+
+            Section("Archive.org limits") {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Text("Global max connections")
+                            .frame(width: 190, alignment: .leading)
+                        TextField("", value: $settings.globalMaxConnections, format: .number)
+                            .textFieldStyle(.roundedBorder)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 52)
+                            .monospacedDigit()
+                            .help("Hard cap on simultaneous connections across all active downloads (1–128).")
+                        Stepper("", value: $settings.globalMaxConnections, in: 1...128)
+                            .labelsHidden()
+                            .help("Adjust the overall connection cap with the arrows.")
+                    }
+                    Text("Total connections shared by every running download. Lower is gentler on archive.org.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Text("Bandwidth limit (MB/s)")
+                            .frame(width: 190, alignment: .leading)
+                        TextField("0", value: $settings.bandwidthLimitMBps, format: .number)
+                            .textFieldStyle(.roundedBorder)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 64)
+                            .monospacedDigit()
+                            .help("Maximum download speed per download in MB/s. Set 0 for unlimited.")
+                        Text("0 = unlimited")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text("Throttles parallel downloads. Leave at 0 for full speed.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Section("Dock icon") {
+                Picker("Show in Dock icon", selection: $settings.dockTileMode) {
+                    ForEach(DockTileMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .help("Choose what appears on the Dock icon while downloading. Progress is the default.")
+                Text("Progress shows overall progress of active downloads. Speed shows combined download speed. Progress + Speed shows both.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Behavior") {
+                Toggle("Resume active downloads when the app opens", isOn: $settings.autoResumeOnLaunch)
+                    .help("Automatically requeue downloads that were active when you last quit.")
+                Toggle("Notify when a download finishes", isOn: $settings.notifyOnFinish)
+                    .help("Show a macOS notification when a file completes.")
+                Toggle("Check for updates on launch", isOn: $settings.checkUpdatesOnLaunch)
+                    .help("Ask GitHub for a newer release when ArchiveDL starts.")
+                HStack {
+                    Text("Version \(UpdateChecker.currentVersion)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Check for Updates…") {
+                        Task { await UpdateChecker.checkAndPresent(interactive: true) }
+                    }
+                    .help("Check GitHub for a newer version of ArchiveDL.")
+                }
+            }
+
             Section("History") {
                 HStack {
                     Button("Reveal history folder") {
@@ -80,7 +151,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 560, height: 380)
+        .frame(width: 640, height: 700)
     }
 
     private func chooseFolder() {

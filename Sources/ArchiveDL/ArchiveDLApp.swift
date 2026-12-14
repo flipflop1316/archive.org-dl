@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
+import UserNotifications
 
 extension Notification.Name {
     static let newDownloadRequested = Notification.Name("ArchiveDLNewDownloadRequested")
@@ -25,6 +26,18 @@ struct ArchiveDLApp: App {
                 }
                 .keyboardShortcut("n", modifiers: .command)
             }
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") {
+                    Task { await UpdateChecker.checkAndPresent(interactive: true) }
+                }
+            }
+            CommandMenu("Downloads") {
+                Button("Pause All") { DownloadManager.shared.pauseAll() }
+                Button("Resume All") { DownloadManager.shared.resumeAll() }
+                Button("Retry Failed") { DownloadManager.shared.retryFailed() }
+                Divider()
+                Button("Clear Completed History") { DownloadManager.shared.clearHistory() }
+            }
         }
 
         Settings {
@@ -35,12 +48,31 @@ struct ArchiveDLApp: App {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = self
+        Task { @MainActor in
+            let settings = DownloadManager.shared.settings
+            if settings.notifyOnFinish { Notifier.requestAuthorizationIfNeeded() }
+            if settings.checkUpdatesOnLaunch {
+                await UpdateChecker.checkAndPresent(interactive: false)
+            }
+        }
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound])
+    }
+
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
             let text: String?
             if url.isFileURL {
                 text = DroppedLinkReader.readFile(url)
+            } else if url.scheme?.lowercased() == "archivedl" {
+                text = AppDelegate.linkFromCustomScheme(url)
             } else if let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
                 text = url.absoluteString
             } else {
@@ -52,6 +84,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
+    }
+
+    static func linkFromCustomScheme(_ url: URL) -> String? {
+        if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+           let value = comps.queryItems?.first(where: { $0.name == "url" || $0.name == "link" })?.value,
+           !value.isEmpty {
+            return value
+        }
+        let raw = url.absoluteString
+        if let range = raw.range(of: "url=") {
+            let rest = String(raw[range.upperBound...]).components(separatedBy: "&").first
+            if let rest, let decoded = rest.removingPercentEncoding, !decoded.isEmpty {
+                return decoded
+            }
+        }
+        return nil
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

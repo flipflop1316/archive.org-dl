@@ -7,6 +7,8 @@ enum DownloadConstants {
     static let maxChunks = 128
     static let defaultConnections = 8
     static let defaultMaxActiveDownloads = 2
+    static let defaultGlobalConnections = 24
+    static let defaultBandwidthLimitMBps = 0.0
     static let maxTries = 12
     static let segmentDeadline: TimeInterval = 25
     static let probeBytes: Int64 = 256 * 1024
@@ -72,7 +74,7 @@ enum LinkParser {
     }
 }
 
-enum FileCategory: String, CaseIterable, Identifiable, Hashable {
+enum FileCategory: String, CaseIterable, Identifiable, Hashable, Sendable {
     case image, audio, video, document, archive, data, other
 
     var id: String { rawValue }
@@ -133,7 +135,7 @@ enum FileCategory: String, CaseIterable, Identifiable, Hashable {
     }()
 }
 
-struct ArchiveFile: Identifiable, Hashable, Codable {
+struct ArchiveFile: Identifiable, Hashable, Codable, Sendable {
     let name: String
     let size: Int64
     let md5: String?
@@ -186,11 +188,16 @@ func videoQualityLabel(width: Int, height: Int) -> String? {
     return "\(height)p"
 }
 
-struct ArchiveItem {
+struct ArchiveItem: Sendable {
     let identifier: String
     let title: String?
     let files: [ArchiveFile]
     let workableServers: [String]
+    var creator: String? = nil
+    var date: String? = nil
+    var itemDescription: String? = nil
+    var licenseURL: String? = nil
+    var thumbnailURL: URL? { URL(string: "https://archive.org/services/img/\(identifier)") }
 }
 
 struct ByteRange: Equatable, Codable {
@@ -260,6 +267,7 @@ struct TransferResult {
     let outputPath: String
     let size: Int64
     let alreadyDownloaded: Bool
+    var checksumVerified: Bool? = nil
 }
 
 enum TransferState: String, Codable {
@@ -284,6 +292,8 @@ struct Transfer: Identifiable, Codable {
     var completedAt: Date?
     var connections: Int = DownloadConstants.defaultConnections
     var singleConnection: Bool = false
+    var expectedMD5: String? = nil
+    var checksumVerified: Bool? = nil
     var serverDescription: String?
     var phase: String = "Probing"
     var samples: [Double] = []
@@ -323,10 +333,32 @@ enum ArchiveError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .message(let m): return m
-        case .http(let status, _, let url):
-            return "HTTP \(status) for \(url)"
+        case .http(let status, _, _):
+            switch status {
+            case 401: return "This item requires sign-in or is restricted (HTTP 401)."
+            case 403: return "Access to this item was denied (HTTP 403). It may be restricted or unavailable in your region."
+            case 404: return "The file was not found on archive.org (HTTP 404). It may have been removed."
+            case 429: return "archive.org is rate-limiting requests (HTTP 429). Please try again shortly."
+            case 500...599: return "archive.org had a server error (HTTP \(status)). Please try again later."
+            default: return "archive.org returned HTTP \(status)."
+            }
         case .cancelled:
             return "Cancelled"
+        }
+    }
+}
+
+enum DockTileMode: String, CaseIterable, Identifiable {
+    case progress, speed, both, off
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .progress: return "Progress"
+        case .speed: return "Speed"
+        case .both: return "Progress + Speed"
+        case .off: return "Off"
         }
     }
 }

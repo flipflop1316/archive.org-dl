@@ -8,9 +8,17 @@ final class AppSettings: ObservableObject {
         static let defaultDir = "defaultSaveDir"
         static let connections = "defaultConnections"
         static let maxActive = "maxActiveDownloads"
+        static let globalConnections = "globalMaxConnections"
+        static let bandwidthLimit = "bandwidthLimitMBps"
+        static let dockTileMode = "dockTileMode"
+        static let autoResume = "autoResumeOnLaunch"
+        static let notifyOnFinish = "notifyOnFinish"
+        static let checkUpdates = "checkUpdatesOnLaunch"
     }
 
     var onMaxActiveDownloadsChanged: (() -> Void)?
+    var onGlobalConnectionsChanged: (() -> Void)?
+    var onDockTileModeChanged: (() -> Void)?
 
     @Published var defaultSaveDir: String {
         didSet { UserDefaults.standard.set(defaultSaveDir, forKey: Keys.defaultDir) }
@@ -39,6 +47,52 @@ final class AppSettings: ObservableObject {
         }
     }
 
+    @Published var globalMaxConnections: Int {
+        didSet {
+            let clamped = max(1, min(128, globalMaxConnections))
+            if clamped != globalMaxConnections {
+                globalMaxConnections = clamped
+                return
+            }
+            UserDefaults.standard.set(globalMaxConnections, forKey: Keys.globalConnections)
+            onGlobalConnectionsChanged?()
+        }
+    }
+
+    @Published var bandwidthLimitMBps: Double {
+        didSet {
+            let clamped = max(0, min(1000, bandwidthLimitMBps))
+            if clamped != bandwidthLimitMBps {
+                bandwidthLimitMBps = clamped
+                return
+            }
+            UserDefaults.standard.set(bandwidthLimitMBps, forKey: Keys.bandwidthLimit)
+        }
+    }
+
+    @Published var dockTileMode: DockTileMode {
+        didSet {
+            UserDefaults.standard.set(dockTileMode.rawValue, forKey: Keys.dockTileMode)
+            onDockTileModeChanged?()
+        }
+    }
+
+    @Published var autoResumeOnLaunch: Bool {
+        didSet { UserDefaults.standard.set(autoResumeOnLaunch, forKey: Keys.autoResume) }
+    }
+
+    @Published var notifyOnFinish: Bool {
+        didSet { UserDefaults.standard.set(notifyOnFinish, forKey: Keys.notifyOnFinish) }
+    }
+
+    @Published var checkUpdatesOnLaunch: Bool {
+        didSet { UserDefaults.standard.set(checkUpdatesOnLaunch, forKey: Keys.checkUpdates) }
+    }
+
+    var bandwidthLimitBytesPerSecond: Double? {
+        bandwidthLimitMBps > 0 ? bandwidthLimitMBps * 1_000_000 : nil
+    }
+
     init() {
         let defaults = UserDefaults.standard
         var dir = defaults.string(forKey: Keys.defaultDir)
@@ -57,6 +111,27 @@ final class AppSettings: ObservableObject {
         self.defaultConnections = savedConnections > 0 ? max(1, min(64, savedConnections)) : DownloadConstants.defaultConnections
         let savedMaxActive = defaults.integer(forKey: Keys.maxActive)
         self.maxActiveDownloads = savedMaxActive > 0 ? max(1, min(8, savedMaxActive)) : DownloadConstants.defaultMaxActiveDownloads
+        let savedGlobal = defaults.integer(forKey: Keys.globalConnections)
+        self.globalMaxConnections = savedGlobal > 0 ? max(1, min(128, savedGlobal)) : DownloadConstants.defaultGlobalConnections
+        let savedBandwidth = defaults.object(forKey: Keys.bandwidthLimit) as? NSNumber
+        self.bandwidthLimitMBps = savedBandwidth.map { max(0, min(1000, $0.doubleValue)) } ?? DownloadConstants.defaultBandwidthLimitMBps
+        let savedDockMode = defaults.string(forKey: Keys.dockTileMode).flatMap(DockTileMode.init(rawValue:))
+        self.dockTileMode = savedDockMode ?? .progress
+        if defaults.object(forKey: Keys.autoResume) == nil {
+            self.autoResumeOnLaunch = true
+        } else {
+            self.autoResumeOnLaunch = defaults.bool(forKey: Keys.autoResume)
+        }
+        if defaults.object(forKey: Keys.notifyOnFinish) == nil {
+            self.notifyOnFinish = true
+        } else {
+            self.notifyOnFinish = defaults.bool(forKey: Keys.notifyOnFinish)
+        }
+        if defaults.object(forKey: Keys.checkUpdates) == nil {
+            self.checkUpdatesOnLaunch = true
+        } else {
+            self.checkUpdatesOnLaunch = defaults.bool(forKey: Keys.checkUpdates)
+        }
     }
 
     private static func legacyDefaultDir() -> String? {
@@ -92,6 +167,8 @@ final class DownloadManager: ObservableObject {
     private var tasks: [UUID: Task<Void, Never>] = [:]
     private var lastDone: [UUID: Int64] = [:]
     private var pollTimer: Timer?
+    private let dockTile = DockTileController()
+    private var activityToken: NSObjectProtocol?
 
     private let historyURL: URL
 
@@ -101,10 +178,28 @@ final class DownloadManager: ObservableObject {
         let dir = support.appendingPathComponent("ArchiveDL", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         historyURL = dir.appendingPathComponent("history.json")
-        loadHistory()
+        let activeIDs = loadHistory()
         settings.onMaxActiveDownloadsChanged = { [weak self] in
             self?.scheduleNext()
         }
+        settings.onGlobalConnectionsChanged = { [weak self] in
+            guard let self else { return }
+            let limit = self.settings.globalMaxConnections
+            Task { await GlobalConnectionLimiter.shared.setLimit(limit) }
+        }
+        settings.onDockTileModeChanged = { [weak self] in
+            self?.updateDockTile()
+        }
+        let limit = settings.globalMaxConnections
+        Task { await GlobalConnectionLimiter.shared.setLimit(limit) }
+        if settings.autoResumeOnLaunch, !activeIDs.isEmpty {
+            for idx in transfers.indices where activeIDs.contains(transfers[idx].id) {
+                transfers[idx].state = .queued
+                transfers[idx].phase = "Queued"
+            }
+            scheduleNext()
+        }
+        updateDockTile()
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
                                                object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.persistBeforeTermination() }
@@ -131,10 +226,11 @@ final class DownloadManager: ObservableObject {
     }
 
     private func makeTransfer(name: String, sourceURL: String, identifier: String?, outputPath: String,
-                              size: Int64, connections: Int, single: Bool) -> Transfer {
+                              size: Int64, connections: Int, single: Bool, expectedMD5: String? = nil) -> Transfer {
         Transfer(id: UUID(), name: name, sourceURL: sourceURL, identifier: identifier,
                  outputPath: outputPath, totalBytes: size, doneBytes: 0, state: .queued,
-                 connections: max(1, min(64, connections)), singleConnection: single, phase: "Queued")
+                 connections: max(1, min(64, connections)), singleConnection: single,
+                 expectedMD5: expectedMD5, phase: "Queued")
     }
 
     @discardableResult
@@ -147,7 +243,8 @@ final class DownloadManager: ObservableObject {
         let url = LinkParser.downloadURL(identifier: item.identifier, file: file.name)
         let name = (output as NSString).lastPathComponent
         let transfer = makeTransfer(name: name, sourceURL: url, identifier: item.identifier,
-                                    outputPath: output, size: file.size, connections: connections, single: single)
+                                    outputPath: output, size: file.size, connections: connections, single: single,
+                                    expectedMD5: file.md5)
         transfers.append(transfer)
         saveHistory()
         scheduleNext()
@@ -214,7 +311,9 @@ final class DownloadManager: ObservableObject {
         let transfer = transfers[i]
         guard transfer.state == .queued || transfer.state == .paused || transfer.state == .failed else { return }
         let engine = DownloadEngine(sourceURL: transfer.sourceURL, outputPath: transfer.outputPath,
-                                    connections: transfer.connections, singleConnection: transfer.singleConnection)
+                                    connections: transfer.connections, singleConnection: transfer.singleConnection,
+                                    expectedMD5: transfer.expectedMD5,
+                                    bandwidthLimitBytesPerSecond: settings.bandwidthLimitBytesPerSecond)
         engines[id] = engine
         lastDone[id] = nil
         var updated = transfer
@@ -225,6 +324,7 @@ final class DownloadManager: ObservableObject {
         updated.phase = "Probing"
         updated.serverDescription = nil
         updated.completedAt = nil
+        updated.checksumVerified = nil
         transfers[i] = updated
 
         tasks[id] = Task.detached(priority: .utility) { [engine] in
@@ -236,6 +336,8 @@ final class DownloadManager: ObservableObject {
             }
         }
         ensureTimer()
+        beginActivityIfNeeded()
+        updateDockTile()
     }
 
     func pause(_ id: UUID) {
@@ -264,21 +366,79 @@ final class DownloadManager: ObservableObject {
         }
     }
 
-    func remove(_ id: UUID) {
+    func remove(_ id: UUID, deletePartialFiles: Bool = false) {
+        if let i = index(of: id), deletePartialFiles {
+            PartialFiles.delete(for: transfers[i].outputPath)
+        }
         engines[id]?.cancel()
         tasks[id]?.cancel()
         engines[id] = nil
         tasks[id] = nil
         lastDone[id] = nil
         transfers.removeAll { $0.id == id }
-        if engines.isEmpty { stopTimer() }
+        if engines.isEmpty { stopTimer(); endActivityIfNeeded() }
         saveHistory()
         scheduleNext()
+        updateDockTile()
+    }
+
+    func hasPartialFiles(for id: UUID) -> Bool {
+        guard let i = index(of: id) else { return false }
+        return PartialFiles.exists(for: transfers[i].outputPath)
+    }
+
+    func partialFilesSize(for id: UUID) -> Int64 {
+        guard let i = index(of: id) else { return 0 }
+        return PartialFiles.totalSize(for: transfers[i].outputPath)
     }
 
     func clearHistory() {
         transfers.removeAll { $0.state == .completed }
         saveHistory()
+    }
+
+    func pauseAll() {
+        for t in transfers where t.state == .downloading || t.state == .queued {
+            pause(t.id)
+        }
+    }
+
+    func resumeAll() {
+        let resumable = transfers.filter { $0.state == .paused || $0.state == .failed }
+        guard !resumable.isEmpty else { return }
+        let resumed = resumable.map { t -> Transfer in
+            var c = t
+            c.state = .queued
+            c.phase = "Queued"
+            c.errorMessage = nil
+            c.speed = 0
+            return c
+        }
+        let rest = transfers.filter { !($0.state == .paused || $0.state == .failed) }
+        transfers = resumed + rest
+        saveHistory()
+        scheduleNext()
+    }
+
+    func retryFailed() {
+        let failed = transfers.filter { $0.state == .failed }
+        guard !failed.isEmpty else { return }
+        let retried = failed.map { t -> Transfer in
+            var c = t
+            c.state = .queued
+            c.phase = "Queued"
+            c.errorMessage = nil
+            c.speed = 0
+            return c
+        }
+        let rest = transfers.filter { $0.state != .failed }
+        transfers = retried + rest
+        saveHistory()
+        scheduleNext()
+    }
+
+    var hasActiveDownloads: Bool {
+        transfers.contains { $0.state == .downloading }
     }
 
     private func didFinish(_ id: UUID, result: TransferResult) {
@@ -291,11 +451,16 @@ final class DownloadManager: ObservableObject {
             t.phase = "Done"
             t.speed = 0
             t.errorMessage = nil
+            t.checksumVerified = result.checksumVerified
             transfers[i] = t
+            if settings.notifyOnFinish {
+                Notifier.downloadCompleted(name: t.name, destination: t.outputPath)
+            }
         }
         cleanupTask(id)
         saveHistory()
         scheduleNext()
+        updateDockTile()
         NSApp.requestUserAttention(.informationalRequest)
     }
 
@@ -328,7 +493,35 @@ final class DownloadManager: ObservableObject {
         engines[id] = nil
         tasks[id] = nil
         lastDone[id] = nil
-        if engines.isEmpty { stopTimer() }
+        if engines.isEmpty {
+            stopTimer()
+            endActivityIfNeeded()
+        }
+        updateDockTile()
+    }
+
+    private func beginActivityIfNeeded() {
+        guard activityToken == nil else { return }
+        activityToken = ProcessInfo.processInfo.beginActivity(
+            options: [.idleSystemSleepDisabled, .userInitiated],
+            reason: "Downloading files from archive.org")
+    }
+
+    private func endActivityIfNeeded() {
+        if let token = activityToken {
+            ProcessInfo.processInfo.endActivity(token)
+            activityToken = nil
+        }
+    }
+
+    private func updateDockTile() {
+        let active = transfers.filter { $0.state == .downloading }
+        let total = active.reduce(Int64(0)) { $0 + $1.totalBytes }
+        let done = active.reduce(Int64(0)) { $0 + $1.doneBytes }
+        let speed = active.reduce(0.0) { $0 + $1.speed }
+        let progress = total > 0 ? Double(done) / Double(total) : 0
+        dockTile.update(mode: settings.dockTileMode, progress: progress, speed: speed,
+                        hasActive: !active.isEmpty)
     }
 
     private func ensureTimer() {
@@ -365,16 +558,19 @@ final class DownloadManager: ObservableObject {
             lastDone[id] = stats.done
             transfers[i] = t
         }
+        updateDockTile()
     }
 
-    private func loadHistory() {
+    private func loadHistory() -> [UUID] {
         guard let data = try? Data(contentsOf: historyURL),
-              let decoded = try? JSONDecoder().decode([Transfer].self, from: data) else { return }
+              let decoded = try? JSONDecoder().decode([Transfer].self, from: data) else { return [] }
+        var activeIDs: [UUID] = []
         transfers = decoded.map { original in
             var t = original
             t.samples = []
             t.speed = 0
             if t.state == .downloading || t.state == .queued {
+                activeIDs.append(t.id)
                 t.state = .paused
                 t.phase = "Paused"
             }
@@ -383,6 +579,7 @@ final class DownloadManager: ObservableObject {
             }
             return t
         }
+        return activeIDs
     }
 
     private func partialBytes(for transfer: Transfer) -> Int64 {
@@ -435,5 +632,6 @@ final class DownloadManager: ObservableObject {
             }
         }
         saveHistory()
+        endActivityIfNeeded()
     }
 }
