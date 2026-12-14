@@ -109,8 +109,8 @@ struct SettingsView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                .help("Choose what appears on the Dock icon while downloading. Progress is the default.")
-                Text("Progress shows overall progress of active downloads. Speed shows combined download speed. Progress + Speed shows both.")
+                .help("Choose what appears at the top of the Dock icon while downloading. Percent is the default.")
+                Text("Percent shows overall progress of active downloads as a number at the top of the icon. Speed shows combined download speed. Percent + Speed shows both.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

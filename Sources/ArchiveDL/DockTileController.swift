@@ -13,45 +13,61 @@ final class DockTileView: NSView {
 
         guard hasActive, mode != .off else { return }
 
-        if mode == .progress || mode == .both {
-            let insetX = bounds.width * 0.12
-            let barHeight = max(6, bounds.height * 0.11)
-            let barRect = NSRect(x: insetX, y: bounds.height * 0.07,
-                                 width: bounds.width - insetX * 2, height: barHeight)
-            let track = NSBezierPath(roundedRect: barRect, xRadius: barHeight / 2, yRadius: barHeight / 2)
-            NSColor(calibratedWhite: 0, alpha: 0.55).setFill()
-            track.fill()
-            let clamped = CGFloat(max(0, min(1, progress)))
-            if clamped > 0 {
-                let fillRect = NSRect(x: barRect.minX, y: barRect.minY,
-                                      width: max(barHeight, barRect.width * clamped), height: barHeight)
-                let fill = NSBezierPath(roundedRect: fillRect, xRadius: barHeight / 2, yRadius: barHeight / 2)
-                NSColor.white.setFill()
-                fill.fill()
+        let clamped = max(0, min(1, progress))
+        let percentText = "\(Int((clamped * 100).rounded()))%"
+        let topMargin = bounds.height * 0.055
+
+        switch mode {
+        case .progress:
+            _ = drawPill(percentText, fontSize: max(14, bounds.height * 0.22),
+                         weight: .bold, top: topMargin, bounds: bounds)
+        case .speed:
+            if !speedText.isEmpty {
+                _ = drawPill(speedText, fontSize: max(11, bounds.height * 0.12),
+                             weight: .semibold, top: topMargin, bounds: bounds)
             }
+        case .both:
+            let firstHeight = drawPill(percentText, fontSize: max(12, bounds.height * 0.16),
+                                       weight: .bold, top: topMargin, bounds: bounds)
+            if !speedText.isEmpty {
+                _ = drawPill(speedText, fontSize: max(9, bounds.height * 0.09),
+                             weight: .semibold, top: topMargin + firstHeight + bounds.height * 0.025,
+                             bounds: bounds)
+            }
+        case .off:
+            break
+        }
+    }
+
+    @discardableResult
+    private func drawPill(_ text: String, fontSize: CGFloat, weight: NSFont.Weight,
+                          top: CGFloat, bounds: NSRect) -> CGFloat {
+        let padX = bounds.width * 0.055
+        let padY = bounds.height * 0.028
+        let maxWidth = bounds.width * 0.88 - padX * 2
+
+        var font = NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: weight)
+        let string = NSString(string: text)
+        var textSize = string.size(withAttributes: [.font: font])
+        if textSize.width > maxWidth, maxWidth > 0 {
+            let scaled = fontSize * (maxWidth / textSize.width)
+            font = NSFont.monospacedDigitSystemFont(ofSize: max(8, scaled), weight: weight)
+            textSize = string.size(withAttributes: [.font: font])
         }
 
-        if mode == .speed || mode == .both {
-            guard !speedText.isEmpty else { return }
-            let font = NSFont.monospacedDigitSystemFont(ofSize: max(11, bounds.height * 0.11), weight: .semibold)
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: font,
-                .foregroundColor: NSColor.white,
-            ]
-            let text = NSString(string: speedText)
-            let textSize = text.size(withAttributes: attrs)
-            let padX = bounds.width * 0.06
-            let padY = bounds.height * 0.03
-            let pillSize = NSSize(width: textSize.width + padX * 2, height: textSize.height + padY * 2)
-            let pillRect = NSRect(x: (bounds.width - pillSize.width) / 2,
-                                  y: bounds.height * (mode == .both ? 0.20 : 0.08),
-                                  width: pillSize.width, height: pillSize.height)
-            let pill = NSBezierPath(roundedRect: pillRect, xRadius: pillRect.height / 2, yRadius: pillRect.height / 2)
-            NSColor(calibratedWhite: 0, alpha: 0.72).setFill()
-            pill.fill()
-            text.draw(at: NSPoint(x: pillRect.minX + padX,
-                                  y: pillRect.minY + padY), withAttributes: attrs)
-        }
+        let pillSize = NSSize(width: textSize.width + padX * 2, height: textSize.height + padY * 2)
+        let pillRect = NSRect(x: (bounds.width - pillSize.width) / 2,
+                              y: bounds.height - top - pillSize.height,
+                              width: pillSize.width, height: pillSize.height)
+        let pill = NSBezierPath(roundedRect: pillRect, xRadius: pillRect.height / 2, yRadius: pillRect.height / 2)
+        NSColor(calibratedWhite: 0, alpha: 0.74).setFill()
+        pill.fill()
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: NSColor.white,
+        ]
+        string.draw(at: NSPoint(x: pillRect.minX + padX, y: pillRect.minY + padY), withAttributes: attrs)
+        return pillSize.height
     }
 }
 

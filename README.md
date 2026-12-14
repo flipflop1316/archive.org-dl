@@ -17,7 +17,7 @@ archive.org throttles each single connection to roughly 30 KB/s. ArchiveDL split
 - **MD5 verification** against archive.org metadata before assembly completes, and a disk-space check before starting
 - Clear error messages for restricted items (401/403), missing files (404), rate limits (429) and server errors
 - **Global connection cap** across all downloads, optional **bandwidth limit**, and global backoff when archive.org rate-limits
-- Configurable **Dock icon**: overall progress (default), live download speed, both, or off
+- Configurable **Dock icon**: percentage at the top of the icon (default), live download speed, both, or off
 - macOS notifications on completion, automatic resume on launch, and sleep prevention while downloading
 - `archivedl://` URL scheme and a built-in update check against GitHub releases
 - Small hover tooltips explaining every control and option
@@ -54,7 +54,7 @@ Open **ArchiveDL → Settings…** (⌘,) to change:
 - **Max active downloads at once** — how many run simultaneously; type a number or use the stepper (default 2, max 8)
 - **Global max connections** — overall cap shared by every active download (default 24, max 128)
 - **Bandwidth limit (MB/s)** — optional per-download speed cap; 0 = unlimited
-- **Dock icon** — Progress (default), Speed, Progress + Speed, or Off
+- **Dock icon** — Percent (default), Speed, Percent + Speed, or Off
 - **Behavior** — resume active downloads on launch, notify when finished, check for updates on launch, and Check for Updates
 
 ### Politeness defaults
@@ -126,7 +126,7 @@ Sources/ArchiveDL/
   DownloadEngine.swift    Parallel range downloader, segment streaming, assembly, throttling
   Checksum.swift          MD5 verification, partial-file cleanup, disk-space checks
   Limits.swift            Global connection cap and shared backoff
-  DockTileController.swift Custom Dock icon (progress / speed)
+  DockTileController.swift Custom Dock icon (percent / speed)
   Notifications.swift     Completion notifications
   UpdateChecker.swift     GitHub release update check
   DownloadManager.swift   Concurrent jobs, queue, history persistence, settings

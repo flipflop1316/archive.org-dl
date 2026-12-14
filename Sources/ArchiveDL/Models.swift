@@ -411,9 +411,9 @@ enum DockTileMode: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .progress: return "Progress"
+        case .progress: return "Percent"
         case .speed: return "Speed"
-        case .both: return "Progress + Speed"
+        case .both: return "Percent + Speed"
         case .off: return "Off"
         }
     }
