@@ -72,6 +72,41 @@ enum LinkParser {
         guard let urlString, let comps = URLComponents(string: urlString) else { return "" }
         return comps.path.removingPercentEncoding ?? comps.path
     }
+
+    static func filenameFromURL(_ raw: String, fallback: String = "download") -> String {
+        guard let url = URL(string: raw),
+              let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return fallback }
+        let encodedPath = comps.percentEncodedPath
+        guard let lastEncoded = encodedPath.split(separator: "/").last else { return fallback }
+        let decodedOnce = String(lastEncoded).removingPercentEncoding ?? String(lastEncoded)
+        return PathSafety.sanitizedFilename(decodedOnce, fallback: fallback)
+    }
+}
+
+enum PathSafety {
+    static func sanitizedFilename(_ raw: String, fallback: String = "download") -> String {
+        let unified = raw.replacingOccurrences(of: "\\", with: "/")
+        var name = unified.split(separator: "/", omittingEmptySubsequences: true).last.map(String.init) ?? ""
+        name = name.components(separatedBy: CharacterSet.controlCharacters).joined()
+        name = name.replacingOccurrences(of: ":", with: "-")
+        name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        while name.hasPrefix(".") && name != "." {
+            name.removeFirst()
+        }
+        if name.isEmpty || name == "." || name == ".." { return fallback }
+        return name
+    }
+
+    static func safeOutputPath(directory: String, filename: String, fallback: String = "download") -> String {
+        let dir = (directory as NSString).expandingTildeInPath
+        let standardizedDir = URL(fileURLWithPath: dir, isDirectory: true).standardizedFileURL
+        let name = sanitizedFilename(filename, fallback: fallback)
+        let candidate = standardizedDir.appendingPathComponent(name).standardizedFileURL
+        guard candidate.deletingLastPathComponent().path == standardizedDir.path else {
+            return standardizedDir.appendingPathComponent(fallback).path
+        }
+        return candidate.path
+    }
 }
 
 enum FileCategory: String, CaseIterable, Identifiable, Hashable, Sendable {

@@ -238,7 +238,8 @@ final class DownloadManager: ObservableObject {
                          connections: Int, single: Bool = false) -> UUID {
         let dir = (destination as NSString).expandingTildeInPath
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        let proposed = (dir as NSString).appendingPathComponent(file.baseName)
+        let filename = PathSafety.sanitizedFilename(file.baseName, fallback: "download")
+        let proposed = PathSafety.safeOutputPath(directory: dir, filename: filename)
         let output = uniqueOutputPath(for: proposed)
         let url = LinkParser.downloadURL(identifier: item.identifier, file: file.name)
         let name = (output as NSString).lastPathComponent
@@ -256,9 +257,8 @@ final class DownloadManager: ObservableObject {
         guard let normalized = LinkParser.normalizedURL(from: urlString) else { return nil }
         let dir = (destination as NSString).expandingTildeInPath
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        var name = URL(string: normalized)?.lastPathComponent.removingPercentEncoding ?? ""
-        if name.isEmpty || name == "/" { name = "download" }
-        let proposed = (dir as NSString).appendingPathComponent(name)
+        let name = LinkParser.filenameFromURL(normalized, fallback: "download")
+        let proposed = PathSafety.safeOutputPath(directory: dir, filename: name)
         let output = uniqueOutputPath(for: proposed)
         let finalName = (output as NSString).lastPathComponent
         let identifier = LinkParser.identifier(from: normalized)

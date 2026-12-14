@@ -149,6 +149,39 @@ final class MediaInfoTests: XCTestCase {
     }
 }
 
+final class PathSafetyTests: XCTestCase {
+    func testSanitizedFilenameRejectsTraversal() {
+        XCTAssertEqual(PathSafety.sanitizedFilename("../../tmp/pwn"), "pwn")
+        XCTAssertEqual(PathSafety.sanitizedFilename("..\\..\\evil"), "evil")
+        XCTAssertEqual(PathSafety.sanitizedFilename("..", fallback: "download"), "download")
+        XCTAssertEqual(PathSafety.sanitizedFilename(".", fallback: "download"), "download")
+        XCTAssertEqual(PathSafety.sanitizedFilename("  ", fallback: "download"), "download")
+        XCTAssertEqual(PathSafety.sanitizedFilename("normal file.mp4"), "normal file.mp4")
+        XCTAssertEqual(PathSafety.sanitizedFilename(".hidden"), "hidden")
+    }
+
+    func testFilenameFromURLDecodesOnceAndStaysSafe() {
+        XCTAssertEqual(LinkParser.filenameFromURL("https://archive.org/download/id/My%20File.mp4"), "My File.mp4")
+        XCTAssertEqual(LinkParser.filenameFromURL("https://evil.example/download/item/..%2F..%2F..%2Ftmp%2Fpwn"), "pwn")
+        XCTAssertEqual(LinkParser.filenameFromURL("https://evil.example/download/item/..%252F..%252Ftmp%252Fpwn"), "%2F..%2Ftmp%2Fpwn")
+        XCTAssertEqual(LinkParser.filenameFromURL("https://archive.org/details/id"), "id")
+    }
+
+    func testSafeOutputPathIsContainedInDirectory() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+
+        let safe = PathSafety.safeOutputPath(directory: dir, filename: "file.mp4")
+        XCTAssertEqual(safe, URL(fileURLWithPath: dir).appendingPathComponent("file.mp4").standardizedFileURL.path)
+
+        let escaped = PathSafety.safeOutputPath(directory: dir, filename: "../../../../tmp/pwn")
+        XCTAssertEqual(URL(fileURLWithPath: escaped).deletingLastPathComponent().standardizedFileURL.path,
+                       URL(fileURLWithPath: dir).standardizedFileURL.path)
+        XCTAssertEqual(URL(fileURLWithPath: escaped).lastPathComponent, "pwn")
+    }
+}
+
 final class ChecksumTests: XCTestCase {
     private var tempDir: URL!
 
