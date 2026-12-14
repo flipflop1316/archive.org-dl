@@ -15,42 +15,87 @@ func renderPNG(pixelSize: Int) -> Data {
     guard let ctx = NSGraphicsContext.current?.cgContext else { fatalError("no graphics context") }
     let s = CGFloat(pixelSize)
 
-    let inset = s * 0.045
+    let inset = s * 0.055
     let bgRect = CGRect(x: inset, y: inset, width: s - inset * 2, height: s - inset * 2)
-    let bgPath = CGPath(roundedRect: bgRect, cornerWidth: s * 0.225, cornerHeight: s * 0.225, transform: nil)
+    let corner = s * 0.205
+    let bgPath = CGPath(roundedRect: bgRect, cornerWidth: corner, cornerHeight: corner, transform: nil)
+
+    // Soft drop shadow under the tile
+    ctx.saveGState()
+    ctx.setShadow(offset: CGSize(width: 0, height: -s * 0.018), blur: s * 0.035,
+                  color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.28))
+    ctx.addPath(bgPath)
+    ctx.setFillColor(CGColor(red: 0.05, green: 0.22, blue: 0.62, alpha: 1))
+    ctx.fillPath()
+    ctx.restoreGState()
+
+    // Tile background
+    ctx.saveGState()
     ctx.addPath(bgPath)
     ctx.clip()
 
     let colors = [
-        CGColor(red: 0.06, green: 0.15, blue: 0.34, alpha: 1),
-        CGColor(red: 0.04, green: 0.44, blue: 0.58, alpha: 1),
+        CGColor(red: 0.31, green: 0.62, blue: 1.00, alpha: 1),
+        CGColor(red: 0.12, green: 0.38, blue: 0.88, alpha: 1),
+        CGColor(red: 0.04, green: 0.16, blue: 0.52, alpha: 1),
     ] as CFArray
-    let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1])!
+    let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 0.55, 1])!
     ctx.drawLinearGradient(gradient,
-                           start: CGPoint(x: 0, y: s),
-                           end: CGPoint(x: s, y: 0),
+                           start: CGPoint(x: s * 0.15, y: s),
+                           end: CGPoint(x: s * 0.85, y: 0),
                            options: [])
 
-    ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.96))
+    // Soft top-left sheen
+    let sheenColors = [
+        CGColor(red: 1, green: 1, blue: 1, alpha: 0.30),
+        CGColor(red: 1, green: 1, blue: 1, alpha: 0.0),
+    ] as CFArray
+    let sheen = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: sheenColors, locations: [0, 1])!
+    ctx.drawRadialGradient(sheen,
+                           startCenter: CGPoint(x: s * 0.26, y: s * 0.82), startRadius: 0,
+                           endCenter: CGPoint(x: s * 0.26, y: s * 0.82), endRadius: s * 0.62,
+                           options: [])
 
-    // Download tray
-    let tray = CGRect(x: s * 0.24, y: s * 0.17, width: s * 0.52, height: s * 0.10)
-    let trayPath = CGPath(roundedRect: tray, cornerWidth: s * 0.035, cornerHeight: s * 0.035, transform: nil)
-    ctx.addPath(trayPath)
-    ctx.fillPath()
+    // Subtle bottom glow
+    let glowColors = [
+        CGColor(red: 0.25, green: 0.80, blue: 1.0, alpha: 0.28),
+        CGColor(red: 0.25, green: 0.80, blue: 1.0, alpha: 0.0),
+    ] as CFArray
+    let glow = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: glowColors, locations: [0, 1])!
+    ctx.drawRadialGradient(glow,
+                           startCenter: CGPoint(x: s * 0.78, y: s * 0.16), startRadius: 0,
+                           endCenter: CGPoint(x: s * 0.78, y: s * 0.16), endRadius: s * 0.50,
+                           options: [])
 
-    // Arrow shaft
-    let shaft = CGRect(x: s * 0.44, y: s * 0.40, width: s * 0.12, height: s * 0.31)
-    let shaftPath = CGPath(roundedRect: shaft, cornerWidth: s * 0.025, cornerHeight: s * 0.025, transform: nil)
-    ctx.addPath(shaftPath)
-    ctx.fillPath()
+    // Thin inner highlight around the tile
+    ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.22))
+    ctx.setLineWidth(max(1, s * 0.008))
+    ctx.addPath(CGPath(roundedRect: bgRect.insetBy(dx: s * 0.008, dy: s * 0.008),
+                       cornerWidth: corner - s * 0.008, cornerHeight: corner - s * 0.008, transform: nil))
+    ctx.strokePath()
+    ctx.restoreGState()
 
-    // Arrow head
-    ctx.move(to: CGPoint(x: s * 0.29, y: s * 0.62))
-    ctx.addLine(to: CGPoint(x: s * 0.71, y: s * 0.62))
-    ctx.addLine(to: CGPoint(x: s * 0.50, y: s * 0.32))
-    ctx.closePath()
-    ctx.fillPath()
+    // White download symbol with a soft shadow
+    let symbolName = "arrow.down.to.line"
+    let symbolSize = s * 0.46
+    if let base = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) {
+        let config = NSImage.SymbolConfiguration(pointSize: symbolSize, weight: .bold)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [.white]))
+        if let symbol = base.withSymbolConfiguration(config) {
+            let target = NSRect(x: (s - symbol.size.width) / 2,
+                                y: (s - symbol.size.height) / 2 - s * 0.005,
+                                width: symbol.size.width, height: symbol.size.height)
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor(calibratedWhite: 0, alpha: 0.30)
+            shadow.shadowBlurRadius = s * 0.035
+            shadow.shadowOffset = NSSize(width: 0, height: -s * 0.022)
+            shadow.set()
+            symbol.draw(in: target, from: .zero, operation: .sourceOver, fraction: 1.0,
+                        respectFlipped: false, hints: nil)
+            NSGraphicsContext.restoreGraphicsState()
+        }
+    }
 
     NSGraphicsContext.restoreGraphicsState()
     return rep.representation(using: .png, properties: [:])!
