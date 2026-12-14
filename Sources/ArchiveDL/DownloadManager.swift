@@ -18,6 +18,7 @@ final class AppSettings: ObservableObject {
 
     var onMaxActiveDownloadsChanged: (() -> Void)?
     var onGlobalConnectionsChanged: (() -> Void)?
+    var onBandwidthLimitChanged: (() -> Void)?
     var onDockTileModeChanged: (() -> Void)?
 
     @Published var defaultSaveDir: String {
@@ -67,6 +68,7 @@ final class AppSettings: ObservableObject {
                 return
             }
             UserDefaults.standard.set(bandwidthLimitMBps, forKey: Keys.bandwidthLimit)
+            onBandwidthLimitChanged?()
         }
     }
 
@@ -87,10 +89,6 @@ final class AppSettings: ObservableObject {
 
     @Published var checkUpdatesOnLaunch: Bool {
         didSet { UserDefaults.standard.set(checkUpdatesOnLaunch, forKey: Keys.checkUpdates) }
-    }
-
-    var bandwidthLimitBytesPerSecond: Double? {
-        bandwidthLimitMBps > 0 ? bandwidthLimitMBps * 1_000_000 : nil
     }
 
     init() {
@@ -188,11 +186,16 @@ final class DownloadManager: ObservableObject {
             let limit = self.settings.globalMaxConnections
             Task { await GlobalConnectionLimiter.shared.setLimit(limit) }
         }
+        settings.onBandwidthLimitChanged = { [weak self] in
+            guard let self else { return }
+            BandwidthLimiter.shared.setLimit(bytesPerSecond: self.settings.bandwidthLimitMBps * 1_000_000)
+        }
         settings.onDockTileModeChanged = { [weak self] in
             self?.updateDockTile()
         }
         let limit = settings.globalMaxConnections
         Task { await GlobalConnectionLimiter.shared.setLimit(limit) }
+        BandwidthLimiter.shared.setLimit(bytesPerSecond: settings.bandwidthLimitMBps * 1_000_000)
         if settings.autoResumeOnLaunch, !activeIDs.isEmpty {
             for idx in transfers.indices where activeIDs.contains(transfers[idx].id) {
                 transfers[idx].state = .queued
@@ -313,8 +316,7 @@ final class DownloadManager: ObservableObject {
         guard transfer.state == .queued || transfer.state == .paused || transfer.state == .failed else { return }
         let engine = DownloadEngine(sourceURL: transfer.sourceURL, outputPath: transfer.outputPath,
                                     connections: transfer.connections, singleConnection: transfer.singleConnection,
-                                    expectedMD5: transfer.expectedMD5,
-                                    bandwidthLimitBytesPerSecond: settings.bandwidthLimitBytesPerSecond)
+                                    expectedMD5: transfer.expectedMD5)
         engines[id] = engine
         lastDone[id] = nil
         speedAveragers[id] = SpeedAverager(windowSize: 16)

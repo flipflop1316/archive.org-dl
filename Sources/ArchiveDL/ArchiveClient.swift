@@ -86,7 +86,7 @@ enum ArchiveClient {
         let rawDescription = textValue(metadata?["description"]) ?? textValue(body["description"])
         let description = rawDescription.map(cleanDescription)
         let license = textValue(metadata?["licenseurl"]) ?? textValue(metadata?["license"])
-        let servers = body["workable_servers"] as? [String] ?? []
+        let servers = serverList(from: body)
         let item = ArchiveItem(identifier: identifier, title: title, files: files, workableServers: servers,
                                creator: creator, date: date, itemDescription: description, licenseURL: license)
         await cache.store(item)
@@ -118,6 +118,24 @@ enum ArchiveClient {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    static func serverList(from body: [String: Any]) -> [String] {
+        var list: [String] = []
+        func add(_ host: String?) {
+            guard let host = host?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !host.isEmpty, !list.contains(host) else { return }
+            list.append(host)
+        }
+        if let workable = body["workable_servers"] as? [String] {
+            workable.forEach(add)
+        }
+        let metadata = body["metadata"] as? [String: Any]
+        for key in ["d1", "d2", "server"] {
+            add(body[key] as? String)
+            add(metadata?[key] as? String)
+        }
+        return list
+    }
+
     private static func intValue(_ raw: Any?) -> Int? {
         if let n = raw as? NSNumber { return n.intValue }
         if let s = raw as? String { return Int(s.trimmingCharacters(in: .whitespaces)) }
@@ -146,7 +164,7 @@ enum ArchiveClient {
         do {
             let (data, _) = try await session.data(for: request)
             guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
-            let servers = root["workable_servers"] as? [String] ?? []
+            let servers = serverList(from: root)
             await cache.storeServers(identifier, servers)
             return servers
         } catch {

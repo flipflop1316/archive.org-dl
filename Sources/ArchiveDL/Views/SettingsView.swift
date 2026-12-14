@@ -84,19 +84,19 @@ struct SettingsView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
-                        Text("Bandwidth limit (MB/s)")
+                        Text("Speed limiter (MB/s)")
                             .frame(width: 190, alignment: .leading)
                         TextField("0", value: $settings.bandwidthLimitMBps, format: .number)
                             .textFieldStyle(.roundedBorder)
                             .multilineTextAlignment(.trailing)
                             .frame(width: 64)
                             .monospacedDigit()
-                            .help("Maximum download speed per download in MB/s. Set 0 for unlimited.")
+                            .help("Maximum combined download speed across all active downloads in MB/s. Set 0 for unlimited.")
                         Text("0 = unlimited")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    Text("Throttles parallel downloads. Leave at 0 for full speed.")
+                    Text("Caps total download speed across all active downloads. Leave at 0 for full speed.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

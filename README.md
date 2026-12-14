@@ -16,7 +16,7 @@ archive.org throttles each single connection to roughly 30 KB/s. ArchiveDL split
 - **Move to Top** for queued downloads, plus bulk actions (Pause All, Resume All, Retry Failed, Clear Completed)
 - **MD5 verification** against archive.org metadata before assembly completes, and a disk-space check before starting
 - Clear error messages for restricted items (401/403), missing files (404), rate limits (429) and server errors
-- **Global connection cap** across all downloads, optional **bandwidth limit**, and global backoff when archive.org rate-limits
+- **Global connection cap** across all downloads, optional **global speed limiter**, and global backoff when archive.org rate-limits
 - Configurable **Dock icon**: percentage at the top of the icon (default), live download speed, both, or off
 - macOS notifications on completion, automatic resume on launch, and sleep prevention while downloading
 - `archivedl://` URL scheme and a built-in update check against GitHub releases
@@ -53,7 +53,7 @@ Open **ArchiveDL → Settings…** (⌘,) to change:
 - **Default connections** — parallel connections per download; type a number or use the stepper (default 8, max 64)
 - **Max active downloads at once** — how many run simultaneously; type a number or use the stepper (default 2, max 8)
 - **Global max connections** — overall cap shared by every active download (default 24, max 128)
-- **Bandwidth limit (MB/s)** — optional per-download speed cap; 0 = unlimited
+- **Speed limiter (MB/s)** — optional cap on total download speed across all active downloads; 0 = unlimited (applies live)
 - **Dock icon** — Percent (default), Speed, Percent + Speed, or Off
 - **Behavior** — resume active downloads on launch, notify when finished, check for updates on launch, and Check for Updates
 
@@ -75,7 +75,8 @@ Interrupted downloads are resumed automatically on launch when **Resume active d
 
 - **Chunk planning:** files are split into at least 8 MiB chunks, up to 128 chunks; boundaries do not depend on the connection count, so the connection count can change between runs and still resume.
 - **Segmented range requests:** each chunk is fetched in 2 MiB Range segments over fresh connections, which avoids long-lived connection degradation.
-- **Server selection:** the item's `workable_servers` metadata is read, each server is probed with a small Range request (~256 KiB), and the fastest node is used first. Failed, timed-out or slow (>25 s) segments rotate to the next server; 429/503 responses are retried with exponential backoff and `Retry-After`.
+- **Server selection:** the item's `workable_servers` metadata is read (plus `d1`/`d2`/`server` as fallbacks), each server is probed with a small Range request (~256 KiB), and the fastest node is used first. archive.org usually stores an item on one or two nodes, so the list is normally 1–2 servers; all parallel connections download from the chosen fastest node, and failed, timed-out or slow (>25 s) segments rotate to the other server. 429/503 responses are retried with exponential backoff and `Retry-After`.
+- **Speed limiter:** when set, received data chunks are paced by a shared rate limiter across every download, so combined throughput stays at the configured total.
 - **Resume:** chunks are written to `<name>.part0000`, `<name>.part0001`, … next to the output file, with a `<name>.parts.json` control file. Rerunning the same download reuses the parts even if the redirect lands on a different archive.org node. Chunks are assembled only after all are complete and verified by size.
 - **Integrity:** if archive.org lists an MD5 for the file, the assembled download is verified against it before the finished file is put in place; on mismatch the parts are kept for a retry.
 - **Friendly failures:** a disk-space check runs before downloading, and common HTTP failures (401/403/404/429/5xx) are explained in plain language.

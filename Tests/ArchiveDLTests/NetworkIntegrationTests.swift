@@ -28,6 +28,28 @@ final class NetworkIntegrationTests: XCTestCase {
         XCTAssertNotNil(item.thumbnailURL)
     }
 
+    func testSpeedLimiterPacesDownload() async throws {
+        try requireNetwork()
+        let item = try await ArchiveClient.fetchItem(identifier: identifier)
+        let file = try XCTUnwrap(item.files.first { $0.name.hasSuffix(".mp4") })
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let output = dir.appendingPathComponent(file.baseName).path
+        let url = LinkParser.downloadURL(identifier: identifier, file: file.name)
+        let limitBytesPerSecond = 4_000_000.0
+        BandwidthLimiter.shared.setLimit(bytesPerSecond: limitBytesPerSecond)
+        defer { BandwidthLimiter.shared.setLimit(bytesPerSecond: 0) }
+        let engine = DownloadEngine(sourceURL: url, outputPath: output, connections: 4,
+                                    singleConnection: false, expectedMD5: file.md5)
+        let start = Date()
+        let result = try await engine.run()
+        let elapsed = Date().timeIntervalSince(start)
+        let expectedMinimum = Double(file.size) / limitBytesPerSecond * 0.9
+        XCTAssertEqual(result.checksumVerified, true)
+        XCTAssertGreaterThan(elapsed, expectedMinimum)
+        BandwidthLimiter.shared.setLimit(bytesPerSecond: 0)
+    }
+
     func testMultiChunkDownloadVerifiesMD5() async throws {
         try requireNetwork()
         let item = try await ArchiveClient.fetchItem(identifier: identifier)

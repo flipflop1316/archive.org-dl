@@ -77,6 +77,44 @@ final class QueueOrderTests: XCTestCase {
     }
 }
 
+final class BandwidthLimiterTests: XCTestCase {
+    func testUnlimitedDoesNotSleep() {
+        let limiter = BandwidthLimiter()
+        limiter.setLimit(bytesPerSecond: 0)
+        let start = Date()
+        limiter.throttle(10_000_000)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 0.1)
+    }
+
+    func testLimitPacesBytes() {
+        let limiter = BandwidthLimiter()
+        limiter.setLimit(bytesPerSecond: 100_000)
+        let start = Date()
+        limiter.throttle(10_000)
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertGreaterThan(elapsed, 0.08)
+        XCTAssertLessThan(elapsed, 0.5)
+    }
+}
+
+final class ServerListTests: XCTestCase {
+    func testCombinesWorkableServersAndFallbacksDeduplicated() {
+        let body: [String: Any] = [
+            "workable_servers": ["ia803204.us.archive.org", "ia903204.us.archive.org"],
+            "d1": "ia903204.us.archive.org",
+            "d2": "ia803204.us.archive.org",
+            "server": "dn600308.us.archive.org",
+        ]
+        XCTAssertEqual(ArchiveClient.serverList(from: body),
+                       ["ia803204.us.archive.org", "ia903204.us.archive.org", "dn600308.us.archive.org"])
+    }
+
+    func testFallbackOnlyServer() {
+        let body: [String: Any] = ["d1": "dn600308.us.archive.org"]
+        XCTAssertEqual(ArchiveClient.serverList(from: body), ["dn600308.us.archive.org"])
+    }
+}
+
 final class SpeedAveragerTests: XCTestCase {
     func testAveragesRecentWindow() {
         var averager = SpeedAverager(windowSize: 4)

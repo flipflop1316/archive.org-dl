@@ -278,7 +278,6 @@ final class DownloadEngine: @unchecked Sendable {
     let connections: Int
     let singleConnection: Bool
     let expectedMD5: String?
-    let bandwidthLimitBytesPerSecond: Double?
 
     private let progress = ProgressCounter()
     private let stateLock = NSLock()
@@ -291,13 +290,12 @@ final class DownloadEngine: @unchecked Sendable {
     private var activeFetchers: [ObjectIdentifier: SegmentFetcher] = [:]
 
     init(sourceURL: String, outputPath: String, connections: Int, singleConnection: Bool,
-         expectedMD5: String? = nil, bandwidthLimitBytesPerSecond: Double? = nil) {
+         expectedMD5: String? = nil) {
         self.sourceURL = sourceURL
         self.outputPath = outputPath
         self.connections = max(1, connections)
         self.singleConnection = singleConnection
         self.expectedMD5 = expectedMD5
-        self.bandwidthLimitBytesPerSecond = bandwidthLimitBytesPerSecond
     }
 
     var isCancelled: Bool {
@@ -445,7 +443,7 @@ final class DownloadEngine: @unchecked Sendable {
 
         await withTaskGroup(of: Void.self) { group in
             for _ in 0..<workerCount {
-                group.addTask { [self, workerCount] in
+                group.addTask { [self] in
                     while true {
                         if self.isCancelled || Task.isCancelled { return }
                         guard let idx = await queue.next() else { return }
@@ -453,7 +451,7 @@ final class DownloadEngine: @unchecked Sendable {
                         while true {
                             if self.isCancelled || Task.isCancelled { return }
                             do {
-                                try await self.fetchChunk(urls: urls, range: chunks[idx], partPath: parts[idx], workerCount: workerCount)
+                                try await self.fetchChunk(urls: urls, range: chunks[idx], partPath: parts[idx])
                                 break
                             } catch {
                                 if self.isCancelled || Task.isCancelled { return }
@@ -501,8 +499,10 @@ final class DownloadEngine: @unchecked Sendable {
                 throw ArchiveError.message("Cannot create \(part)")
             }
             let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: part))
-            let fetcher = SegmentFetcher(fileHandle: handle, onBytes: { [progress] n in progress.add(n) },
-                                         deadline: 0, expectRange: false)
+            let fetcher = SegmentFetcher(fileHandle: handle, onBytes: { [progress] n in
+                progress.add(n)
+                BandwidthLimiter.shared.throttle(n)
+            }, deadline: 0, expectRange: false)
             register(fetcher)
             await GlobalBackoff.shared.waitIfNeeded()
             await GlobalConnectionLimiter.shared.acquire()
@@ -545,7 +545,7 @@ final class DownloadEngine: @unchecked Sendable {
         throw lastError
     }
 
-    private func fetchChunk(urls: [String], range: ByteRange, partPath: String, workerCount: Int) async throws {
+    private func fetchChunk(urls: [String], range: ByteRange, partPath: String) async throws {
         let expected = range.length
         var have = fileSize(atPath: partPath) ?? 0
         if have > expected {
@@ -577,8 +577,15 @@ final class DownloadEngine: @unchecked Sendable {
             var request = URLRequest(url: url)
             request.setValue(DownloadConstants.userAgent, forHTTPHeaderField: "User-Agent")
             request.setValue("bytes=\(pos)-\(segEnd)", forHTTPHeaderField: "Range")
-            let fetcher = SegmentFetcher(fileHandle: handle, onBytes: { n in progress.add(n) },
-                                         deadline: DownloadConstants.segmentDeadline, expectRange: true)
+            let fedBytes = segEnd - pos + 1
+            let rate = BandwidthLimiter.shared.limit
+            let deadline = rate > 0
+                ? max(DownloadConstants.segmentDeadline, Double(fedBytes) / rate * 1.5 + 10)
+                : DownloadConstants.segmentDeadline
+            let fetcher = SegmentFetcher(fileHandle: handle, onBytes: { n in
+                progress.add(n)
+                BandwidthLimiter.shared.throttle(n)
+            }, deadline: deadline, expectRange: true)
             await GlobalBackoff.shared.waitIfNeeded()
             if isCancelled || Task.isCancelled { throw ArchiveError.cancelled }
             await GlobalConnectionLimiter.shared.acquire()
@@ -587,7 +594,6 @@ final class DownloadEngine: @unchecked Sendable {
                 throw ArchiveError.cancelled
             }
             register(fetcher)
-            let segmentStart = Date()
             let outcome = await fetcher.fetch(request)
             unregister(fetcher)
             await GlobalConnectionLimiter.shared.release()
@@ -604,14 +610,6 @@ final class DownloadEngine: @unchecked Sendable {
                     try await sleepBackoff(attempt: attempt, retryAfter: nil)
                 } else {
                     attempt = 0
-                    if let limit = bandwidthLimitBytesPerSecond, limit > 0 {
-                        let perWorker = limit / Double(max(1, workerCount))
-                        let target = Double(bytes) / perWorker
-                        let elapsed = Date().timeIntervalSince(segmentStart)
-                        if elapsed < target {
-                            try await Task.sleep(nanoseconds: UInt64((target - elapsed) * 1_000_000_000))
-                        }
-                    }
                 }
             case .failure(let error, let written, let status, let retryAfter):
                 pos += written
