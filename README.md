@@ -37,8 +37,8 @@ You can also drag a link from a browser, a `.webloc` file, or a text file contai
 Open **ArchiveDL → Settings…** (⌘,) to change:
 
 - **Default save folder** — used for new downloads (starts at `~/Downloads`, or your previous `settings.json` folder on first launch)
-- **Default connections** — parallel connections per download (default 8, max 64)
-- **Max active downloads at once** — how many run simultaneously; extra downloads queue (default 2, max 8)
+- **Default connections** — parallel connections per download; type a number or use the stepper (default 8, max 64)
+- **Max active downloads at once** — how many run simultaneously; type a number or use the stepper (default 2, max 8)
 
 ### Politeness defaults
 

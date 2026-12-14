@@ -26,22 +26,38 @@ struct SettingsView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Stepper(value: $settings.defaultConnections, in: 1...64) {
-                        Text("Connections per download: \(settings.defaultConnections)")
+                    HStack(spacing: 8) {
+                        Text("Connections per download")
+                            .frame(width: 180, alignment: .leading)
+                        TextField("", value: $settings.defaultConnections, format: .number)
+                            .textFieldStyle(.roundedBorder)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 52)
                             .monospacedDigit()
+                            .help("Type the number of parallel connections per download (1–64).")
+                        Stepper("", value: $settings.defaultConnections, in: 1...64)
+                            .labelsHidden()
+                            .help("Adjust connections per download with the arrows.")
                     }
-                    .help("Parallel connections used for each download. More is faster but heavier on archive.org.")
                     Text("More connections download faster but put more load on archive.org.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Stepper(value: $settings.maxActiveDownloads, in: 1...8) {
-                        Text("Max active downloads at once: \(settings.maxActiveDownloads)")
+                    HStack(spacing: 8) {
+                        Text("Max active downloads at once")
+                            .frame(width: 180, alignment: .leading)
+                        TextField("", value: $settings.maxActiveDownloads, format: .number)
+                            .textFieldStyle(.roundedBorder)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 52)
                             .monospacedDigit()
+                            .help("Type how many downloads may run at the same time (1–8).")
+                        Stepper("", value: $settings.maxActiveDownloads, in: 1...8)
+                            .labelsHidden()
+                            .help("Adjust max active downloads with the arrows.")
                     }
-                    .help("How many downloads can run at the same time. Extra downloads wait in the queue.")
                     Text("Extra downloads wait in the queue. Lower values are gentler on archive.org.")
                         .font(.caption)
                         .foregroundStyle(.secondary)

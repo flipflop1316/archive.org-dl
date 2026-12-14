@@ -80,6 +80,10 @@ struct NewDownloadView: View {
                 await fetch()
             }
         }
+        .onChange(of: connections) { newValue in
+            let clamped = max(1, min(64, newValue))
+            if clamped != newValue { connections = clamped }
+        }
     }
 
     private var itemSectionVisible: Bool { item != nil }
@@ -414,11 +418,19 @@ struct NewDownloadView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Connections")
                         .font(.subheadline.weight(.medium))
-                    Stepper(value: $connections, in: 1...64) {
-                        Text("\(connections) parallel")
+                    HStack(spacing: 8) {
+                        TextField("", value: $connections, format: .number)
+                            .textFieldStyle(.roundedBorder)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 48)
                             .monospacedDigit()
+                            .help("Type how many parallel connections to use (1–64).")
+                        Stepper("", value: $connections, in: 1...64)
+                            .labelsHidden()
+                            .help("Adjust parallel connections with the arrows (1–64).")
+                        Text("parallel connections")
+                            .foregroundStyle(.secondary)
                     }
-                    .frame(width: 190, alignment: .leading)
                     .help("Parallel connections for this download (1–64). More is faster but puts more load on archive.org.")
                     Text("More connections are faster but heavier on archive.org.")
                         .font(.caption2)
