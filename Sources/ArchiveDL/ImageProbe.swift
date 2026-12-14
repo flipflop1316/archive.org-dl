@@ -6,7 +6,16 @@ struct ImageDimensions: Equatable {
 }
 
 enum ImageProbe {
+    private static let limiter = RequestLimiter(limit: 2)
+
     static func dimensions(urlString: String, maxBytes: Int = 262144, timeout: TimeInterval = 10) async -> ImageDimensions? {
+        await limiter.acquire()
+        let result = await fetchDimensions(urlString: urlString, maxBytes: maxBytes, timeout: timeout)
+        await limiter.release()
+        return result
+    }
+
+    private static func fetchDimensions(urlString: String, maxBytes: Int, timeout: TimeInterval) async -> ImageDimensions? {
         guard let url = URL(string: urlString) else { return nil }
         var request = URLRequest(url: url)
         request.setValue(DownloadConstants.userAgent, forHTTPHeaderField: "User-Agent")

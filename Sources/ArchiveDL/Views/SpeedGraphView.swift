@@ -88,6 +88,7 @@ struct SpeedGraphView: View {
             .padding(.horizontal, 4)
             .background(Color(nsColor: .textBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor), lineWidth: 0.5))
+            .help("Download speed over the last 60 seconds. The top adjusts automatically.")
         }
     }
 

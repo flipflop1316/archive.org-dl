@@ -62,6 +62,7 @@ struct TransferSidebar: View {
                 }
                 .font(.caption)
                 .disabled(history.isEmpty)
+                .help("Remove completed downloads from the list. Files on disk are kept.")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -72,6 +73,8 @@ struct TransferSidebar: View {
     @ViewBuilder
     private func contextMenu(for transfer: Transfer) -> some View {
         switch transfer.state {
+        case .queued:
+            Button("Remove from queue") { manager.pause(transfer.id) }
         case .downloading:
             Button("Pause") { manager.pause(transfer.id) }
         case .paused, .failed:
@@ -91,6 +94,7 @@ struct TransferRow: View {
 
     private var iconName: String {
         switch transfer.state {
+        case .queued: return "clock.fill"
         case .downloading: return "arrow.down.circle.fill"
         case .paused: return "pause.circle.fill"
         case .failed: return "exclamationmark.triangle.fill"
@@ -100,6 +104,7 @@ struct TransferRow: View {
 
     private var iconColor: Color {
         switch transfer.state {
+        case .queued: return .secondary
         case .downloading: return .accentColor
         case .paused: return .orange
         case .failed: return .red
@@ -109,6 +114,8 @@ struct TransferRow: View {
 
     private var subtitle: String {
         switch transfer.state {
+        case .queued:
+            return "Queued"
         case .downloading:
             let pct = String(format: "%.1f%%", transfer.progressFraction * 100)
             return "\(pct)  \(humanRate(transfer.speed))"
@@ -144,5 +151,16 @@ struct TransferRow: View {
             }
         }
         .padding(.vertical, 4)
+        .help(helpText)
+    }
+
+    private var helpText: String {
+        switch transfer.state {
+        case .queued: return "Waiting for an active download slot. Click for details."
+        case .downloading: return "Active download. Click for details and controls."
+        case .paused: return "Paused. Partial data is kept for resume. Click for details."
+        case .failed: return "Download failed. Click to see the error and retry."
+        case .completed: return "Completed. Click to reveal the file."
+        }
     }
 }

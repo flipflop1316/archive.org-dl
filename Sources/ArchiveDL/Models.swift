@@ -5,7 +5,8 @@ enum DownloadConstants {
     static let segmentSize: Int64 = 2 << 20
     static let minChunk: Int64 = 8 << 20
     static let maxChunks = 128
-    static let defaultConnections = 16
+    static let defaultConnections = 8
+    static let defaultMaxActiveDownloads = 2
     static let maxTries = 12
     static let segmentDeadline: TimeInterval = 25
     static let probeBytes: Int64 = 256 * 1024
@@ -262,6 +263,7 @@ struct TransferResult {
 }
 
 enum TransferState: String, Codable {
+    case queued
     case downloading
     case paused
     case completed

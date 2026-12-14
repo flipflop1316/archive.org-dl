@@ -7,7 +7,10 @@ final class AppSettings: ObservableObject {
     private enum Keys {
         static let defaultDir = "defaultSaveDir"
         static let connections = "defaultConnections"
+        static let maxActive = "maxActiveDownloads"
     }
+
+    var onMaxActiveDownloadsChanged: (() -> Void)?
 
     @Published var defaultSaveDir: String {
         didSet { UserDefaults.standard.set(defaultSaveDir, forKey: Keys.defaultDir) }
@@ -21,6 +24,18 @@ final class AppSettings: ObservableObject {
                 return
             }
             UserDefaults.standard.set(defaultConnections, forKey: Keys.connections)
+        }
+    }
+
+    @Published var maxActiveDownloads: Int {
+        didSet {
+            let clamped = max(1, min(8, maxActiveDownloads))
+            if clamped != maxActiveDownloads {
+                maxActiveDownloads = clamped
+                return
+            }
+            UserDefaults.standard.set(maxActiveDownloads, forKey: Keys.maxActive)
+            onMaxActiveDownloadsChanged?()
         }
     }
 
@@ -40,6 +55,8 @@ final class AppSettings: ObservableObject {
         self.defaultSaveDir = dir ?? NSHomeDirectory()
         let savedConnections = defaults.integer(forKey: Keys.connections)
         self.defaultConnections = savedConnections > 0 ? max(1, min(64, savedConnections)) : DownloadConstants.defaultConnections
+        let savedMaxActive = defaults.integer(forKey: Keys.maxActive)
+        self.maxActiveDownloads = savedMaxActive > 0 ? max(1, min(8, savedMaxActive)) : DownloadConstants.defaultMaxActiveDownloads
     }
 
     private static func legacyDefaultDir() -> String? {
@@ -85,6 +102,9 @@ final class DownloadManager: ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         historyURL = dir.appendingPathComponent("history.json")
         loadHistory()
+        settings.onMaxActiveDownloadsChanged = { [weak self] in
+            self?.scheduleNext()
+        }
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
                                                object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.persistBeforeTermination() }
@@ -98,8 +118,8 @@ final class DownloadManager: ObservableObject {
     private func makeTransfer(name: String, sourceURL: String, identifier: String?, outputPath: String,
                               size: Int64, connections: Int, single: Bool) -> Transfer {
         Transfer(id: UUID(), name: name, sourceURL: sourceURL, identifier: identifier,
-                 outputPath: outputPath, totalBytes: size, doneBytes: 0, state: .downloading,
-                 connections: max(1, min(64, connections)), singleConnection: single, phase: "Probing")
+                 outputPath: outputPath, totalBytes: size, doneBytes: 0, state: .queued,
+                 connections: max(1, min(64, connections)), singleConnection: single, phase: "Queued")
     }
 
     @discardableResult
@@ -113,7 +133,7 @@ final class DownloadManager: ObservableObject {
                                     outputPath: output, size: file.size, connections: connections, single: single)
         transfers.insert(transfer, at: 0)
         saveHistory()
-        start(transfer.id)
+        scheduleNext()
         return transfer.id
     }
 
@@ -130,7 +150,7 @@ final class DownloadManager: ObservableObject {
                                     outputPath: output, size: 0, connections: connections, single: single)
         transfers.insert(transfer, at: 0)
         saveHistory()
-        start(transfer.id)
+        scheduleNext()
         return transfer.id
     }
 
@@ -140,10 +160,24 @@ final class DownloadManager: ObservableObject {
         incomingLink = IncomingLink(text: trimmed)
     }
 
-    func start(_ id: UUID) {
+    func scheduleNext() {
+        let maxActive = max(1, min(8, settings.maxActiveDownloads))
+        while engines.count < maxActive {
+            let candidates = transfers.enumerated()
+                .filter { $0.element.state == .queued && tasks[$0.element.id] == nil }
+                .sorted { a, b in
+                    if a.element.addedAt != b.element.addedAt { return a.element.addedAt < b.element.addedAt }
+                    return a.offset < b.offset
+                }
+            guard let next = candidates.first else { break }
+            begin(next.element.id)
+        }
+    }
+
+    private func begin(_ id: UUID) {
         guard tasks[id] == nil, let i = index(of: id) else { return }
         let transfer = transfers[i]
-        guard transfer.state != .completed else { return }
+        guard transfer.state == .queued || transfer.state == .paused || transfer.state == .failed else { return }
         let engine = DownloadEngine(sourceURL: transfer.sourceURL, outputPath: transfer.outputPath,
                                     connections: transfer.connections, singleConnection: transfer.singleConnection)
         engines[id] = engine
@@ -170,13 +204,28 @@ final class DownloadManager: ObservableObject {
     }
 
     func pause(_ id: UUID) {
-        engines[id]?.cancel()
+        if engines[id] != nil {
+            engines[id]?.cancel()
+        } else if let i = index(of: id), transfers[i].state == .queued {
+            var t = transfers[i]
+            t.state = .paused
+            t.phase = "Paused"
+            transfers[i] = t
+            saveHistory()
+        }
     }
 
     func resume(_ id: UUID) {
         guard let i = index(of: id) else { return }
         if transfers[i].state == .paused || transfers[i].state == .failed {
-            start(id)
+            var t = transfers[i]
+            t.state = .queued
+            t.phase = "Queued"
+            t.errorMessage = nil
+            t.speed = 0
+            transfers[i] = t
+            saveHistory()
+            scheduleNext()
         }
     }
 
@@ -189,6 +238,7 @@ final class DownloadManager: ObservableObject {
         transfers.removeAll { $0.id == id }
         if engines.isEmpty { stopTimer() }
         saveHistory()
+        scheduleNext()
     }
 
     func clearHistory() {
@@ -210,6 +260,7 @@ final class DownloadManager: ObservableObject {
         }
         cleanupTask(id)
         saveHistory()
+        scheduleNext()
         NSApp.requestUserAttention(.informationalRequest)
     }
 
@@ -235,6 +286,7 @@ final class DownloadManager: ObservableObject {
         }
         cleanupTask(id)
         saveHistory()
+        scheduleNext()
     }
 
     private func cleanupTask(_ id: UUID) {
@@ -287,7 +339,7 @@ final class DownloadManager: ObservableObject {
             var t = original
             t.samples = []
             t.speed = 0
-            if t.state == .downloading {
+            if t.state == .downloading || t.state == .queued {
                 t.state = .paused
                 t.phase = "Paused"
             }
@@ -322,7 +374,7 @@ final class DownloadManager: ObservableObject {
             var c = t
             c.samples = []
             c.speed = 0
-            if c.state == .downloading {
+            if c.state == .downloading || c.state == .queued {
                 c.state = .paused
                 c.phase = "Paused"
             }

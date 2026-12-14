@@ -10,7 +10,8 @@ archive.org throttles each single connection to roughly 30 KB/s. ArchiveDL split
 - Paste an archive.org item link, file link, or identifier — or drag a link / `.webloc` / text file onto the window or app icon
 - Browse an item's files grouped by type — Images, Audio, Video, Documents, Archives, Data & Metadata — with category filter chips, search, and per-category select all; pick one or several to download
 - File details from archive.org metadata: format, video resolution and quality (e.g. 640×480 (480p)), duration and bitrate; image pixel dimensions are probed automatically for images that lack them in metadata
-- Multiple concurrent downloads, each using its own pool of parallel connections
+- Multiple downloads with a polite queue: 2 active at once by default, each using 8 parallel connections; extra downloads wait their turn
+- Small hover tooltips explaining every control and option
 - Live progress, speed, ETA and scrolling speed graph
 - Pause / cancel and resume — partial chunk files are kept on disk
 - Persistent download history (completed downloads survive relaunch)
@@ -36,7 +37,12 @@ You can also drag a link from a browser, a `.webloc` file, or a text file contai
 Open **ArchiveDL → Settings…** (⌘,) to change:
 
 - **Default save folder** — used for new downloads (starts at `~/Downloads`, or your previous `settings.json` folder on first launch)
-- **Default connections** — parallel connections per download (default 16, max 64)
+- **Default connections** — parallel connections per download (default 8, max 64)
+- **Max active downloads at once** — how many run simultaneously; extra downloads queue (default 2, max 8)
+
+### Politeness defaults
+
+Defaults are chosen to be lighter on archive.org infrastructure: 8 connections per download, at most 2 active downloads at once (extras queue), at most 2 concurrent image-dimension probes, and exponential backoff with `Retry-After` handling. Both connection and queue limits can be lowered or raised in Settings.
 
 ### History
 

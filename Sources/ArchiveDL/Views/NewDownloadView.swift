@@ -55,7 +55,7 @@ struct NewDownloadView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 22) {
                 header
                 linkEntry
                 if isLoading { loadingIndicator }
@@ -64,7 +64,7 @@ struct NewDownloadView: View {
                 destinationSection
                 if itemSectionVisible { downloadButton }
             }
-            .padding(24)
+            .padding(28)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .onAppear {
@@ -102,6 +102,7 @@ struct NewDownloadView: View {
                 TextField("https://archive.org/details/… or identifier", text: $linkText)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { Task { await fetch() } }
+                    .help("Paste an archive.org item link, file link, or identifier.")
                 Button {
                     Task { await fetch() }
                 } label: {
@@ -113,6 +114,7 @@ struct NewDownloadView: View {
                 }
                 .disabled(linkText.trimmingCharacters(in: .whitespaces).isEmpty || isLoading)
                 .keyboardShortcut(.defaultAction)
+                .help("Look up the item on archive.org and list its files.")
             }
             Text("You can also drag a link, .webloc or text file onto the window.")
                 .font(.caption)
@@ -167,6 +169,7 @@ struct NewDownloadView: View {
                     .foregroundStyle(.secondary)
                 TextField("Filter files", text: $searchText)
                     .textFieldStyle(.plain)
+                    .help("Filter the file list by name.")
                 if !searchText.isEmpty {
                     Button {
                         searchText = ""
@@ -180,9 +183,11 @@ struct NewDownloadView: View {
                 Button("All") { selectedFiles = Set(filteredFiles.map(\.name)) }
                     .buttonStyle(.plain)
                     .font(.caption)
+                    .help("Select every file currently shown.")
                 Button("None") { selectedFiles.removeAll() }
                     .buttonStyle(.plain)
                     .font(.caption)
+                    .help("Clear the current file selection.")
             }
             .padding(8)
             .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
@@ -253,6 +258,19 @@ struct NewDownloadView: View {
             .overlay(Capsule().stroke(isSelected ? Color.clear : Color(nsColor: .separatorColor), lineWidth: 0.5))
         }
         .buttonStyle(.plain)
+        .help(category == nil ? "Show all file types." : "\(categoryDescription(category!)) (\(count) files)")
+    }
+
+    private func categoryDescription(_ category: FileCategory) -> String {
+        switch category {
+        case .image: return "Photos, covers, and thumbnails"
+        case .audio: return "Music, recordings, and sound files"
+        case .video: return "Movies, clips, and video files"
+        case .document: return "Books, PDFs, subtitles, and text files"
+        case .archive: return "ZIP, RAR, and other compressed archives"
+        case .data: return "Metadata, XML, JSON, and torrent files"
+        case .other: return "Other file types"
+        }
     }
 
     private func sectionHeader(_ category: FileCategory, count: Int) -> some View {
@@ -273,6 +291,7 @@ struct NewDownloadView: View {
             }
             .buttonStyle(.plain)
             .font(.caption)
+            .help("Select all \(category.title.lowercased()) shown.")
             Button("Clear") {
                 for file in filteredFiles where file.category == category {
                     selectedFiles.remove(file.name)
@@ -281,6 +300,7 @@ struct NewDownloadView: View {
             .buttonStyle(.plain)
             .font(.caption)
             .foregroundStyle(.secondary)
+            .help("Deselect all \(category.title.lowercased()).")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -320,6 +340,7 @@ struct NewDownloadView: View {
             .background(isSelected ? Color.accentColor.opacity(0.12) : Color.clear)
         }
         .buttonStyle(.plain)
+        .help(isSelected ? "Click to deselect this file." : "Click to select this file.")
     }
 
     private func detailText(for file: ArchiveFile) -> String? {
@@ -360,36 +381,68 @@ struct NewDownloadView: View {
     }
 
     private var destinationSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 16) {
             Text("Download options")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
-            HStack(spacing: 8) {
-                Image(systemName: "folder")
-                    .foregroundStyle(.secondary)
-                Text(destinationDir.isEmpty ? "—" : destinationDir)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Button("Default") {
-                    destinationDir = settings.defaultSaveDir
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Save to")
+                    .font(.subheadline.weight(.medium))
+                HStack(spacing: 8) {
+                    Image(systemName: "folder")
+                        .foregroundStyle(.secondary)
+                    Text(destinationDir.isEmpty ? "—" : destinationDir)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .help("Downloaded files are saved in this folder.")
+                    Button("Default") {
+                        destinationDir = settings.defaultSaveDir
+                    }
+                    .disabled(destinationDir == settings.defaultSaveDir)
+                    .help("Use the default save folder from Settings.")
+                    Button("Choose…") { chooseFolder() }
+                        .help("Pick a different folder for this download.")
                 }
-                .disabled(destinationDir == settings.defaultSaveDir)
-                Button("Choose…") { chooseFolder() }
             }
-            HStack(spacing: 16) {
-                Stepper(value: $connections, in: 1...64) {
-                    Text("Connections: \(connections)")
-                        .monospacedDigit()
+
+            Divider()
+
+            HStack(alignment: .top, spacing: 28) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Connections")
+                        .font(.subheadline.weight(.medium))
+                    Stepper(value: $connections, in: 1...64) {
+                        Text("\(connections) parallel")
+                            .monospacedDigit()
+                    }
+                    .frame(width: 190, alignment: .leading)
+                    .help("Parallel connections for this download (1–64). More is faster but puts more load on archive.org.")
+                    Text("More connections are faster but heavier on archive.org.")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(width: 210, alignment: .leading)
-                Toggle("Single connection (no resume)", isOn: $singleConnection)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Connection mode")
+                        .font(.subheadline.weight(.medium))
+                    Toggle("Single connection", isOn: $singleConnection)
+                        .help("Use one connection instead of parallel chunks. Slower, and interrupted downloads cannot resume.")
+                    Text("Single connection is slower and cannot resume.")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor), lineWidth: 0.5))
+        .padding(18)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(nsColor: .separatorColor), lineWidth: 0.5))
     }
 
     private var downloadButton: some View {
@@ -402,6 +455,7 @@ struct NewDownloadView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .disabled(selectedFiles.isEmpty || isLoading)
+            .help("Add the selected files to the download list. Extra downloads wait in the queue.")
             if let addedMessage {
                 Label(addedMessage, systemImage: "checkmark.circle")
                     .font(.caption)
@@ -435,7 +489,7 @@ struct NewDownloadView: View {
             manager.addItemDownload(item: item, file: file, destination: dest,
                                     connections: connections, single: singleConnection)
         }
-        addedMessage = selected.count == 1 ? "Download started" : "\(selected.count) downloads started"
+        addedMessage = selected.count == 1 ? "Added to downloads" : "\(selected.count) downloads added"
         selectedFiles.removeAll()
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
             if addedMessage != nil { addedMessage = nil }
@@ -446,7 +500,7 @@ struct NewDownloadView: View {
         let dest = destinationDir.isEmpty ? settings.defaultSaveDir : destinationDir
         if manager.addDirectDownload(urlString: urlString, destination: dest,
                                      connections: connections, single: singleConnection) != nil {
-            addedMessage = "Download started"
+            addedMessage = "Added to downloads"
         }
     }
 

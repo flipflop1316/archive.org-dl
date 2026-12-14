@@ -36,6 +36,7 @@ struct TransferDetailView: View {
 
     private func statusColor(_ state: TransferState) -> Color {
         switch state {
+        case .queued: return Color(nsColor: .secondaryLabelColor)
         case .downloading: return .accentColor
         case .paused: return .orange
         case .failed: return .red
@@ -67,6 +68,7 @@ struct TransferDetailView: View {
         let label: String
         let icon: String
         switch transfer.state {
+        case .queued: label = "Queued"; icon = "clock.fill"
         case .downloading: label = transfer.phase; icon = "arrow.down.circle.fill"
         case .paused: label = "Paused"; icon = "pause.circle.fill"
         case .failed: label = "Failed"; icon = "exclamationmark.triangle.fill"
@@ -85,6 +87,7 @@ struct TransferDetailView: View {
             ProgressView(value: transfer.progressFraction)
                 .progressViewStyle(.linear)
                 .tint(statusColor(transfer.state))
+                .help("Overall download progress for this file.")
             HStack(spacing: 14) {
                 Text(String(format: "%.1f%%", transfer.progressFraction * 100))
                     .font(.headline.monospacedDigit())
@@ -106,6 +109,10 @@ struct TransferDetailView: View {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.red)
                     .textSelection(.enabled)
+            } else if transfer.state == .queued {
+                Text("Waiting for an active download slot — \(manager.settings.maxActiveDownloads) download\(manager.settings.maxActiveDownloads == 1 ? "" : "s") can run at once.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             } else if transfer.state == .paused {
                 Text("Partial data is kept on disk. Press Resume to continue where it stopped.")
                     .font(.caption)
@@ -125,6 +132,9 @@ struct TransferDetailView: View {
             infoRow("Connections", transfer.singleConnection ? "1 (single connection)" : "\(transfer.connections)")
             if let server = transfer.serverDescription {
                 infoRow("Server", server)
+            }
+            if transfer.state == .queued {
+                infoRow("Queue", "Waiting — max \(manager.settings.maxActiveDownloads) active at once")
             }
         }
         .padding(14)
@@ -150,6 +160,14 @@ struct TransferDetailView: View {
     private func actions(_ transfer: Transfer) -> some View {
         HStack(spacing: 10) {
             switch transfer.state {
+            case .queued:
+                Button {
+                    manager.pause(transfer.id)
+                } label: {
+                    Label("Remove from queue", systemImage: "pause.fill")
+                }
+                .controlSize(.large)
+                .help("Take this download out of the queue. You can resume it later.")
             case .downloading:
                 Button {
                     manager.pause(transfer.id)
@@ -157,6 +175,7 @@ struct TransferDetailView: View {
                     Label("Pause", systemImage: "pause.fill")
                 }
                 .controlSize(.large)
+                .help("Stop this download. Partial data is kept so you can resume later.")
             case .paused, .failed:
                 Button {
                     manager.resume(transfer.id)
@@ -165,6 +184,7 @@ struct TransferDetailView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
+                .help("Continue downloading from the saved partial data.")
             case .completed:
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: transfer.outputPath)])
@@ -173,6 +193,7 @@ struct TransferDetailView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
+                .help("Show the saved file in Finder.")
             }
             Button(role: .destructive) {
                 manager.remove(transfer.id)
@@ -180,6 +201,7 @@ struct TransferDetailView: View {
                 Label("Remove", systemImage: "trash")
             }
             .controlSize(.large)
+            .help("Remove this entry from the list and stop it if running.")
             Spacer()
         }
     }

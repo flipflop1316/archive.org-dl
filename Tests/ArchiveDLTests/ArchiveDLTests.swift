@@ -44,6 +44,34 @@ final class FileCategoryTests: XCTestCase {
 }
 
 
+private actor ConcurrencyTracker {
+    private var active = 0
+    private var maxSeen = 0
+    func enter() { active += 1; maxSeen = max(maxSeen, active) }
+    func leave() { active -= 1 }
+    func peak() -> Int { maxSeen }
+}
+
+final class RequestLimiterTests: XCTestCase {
+    func testLimitsConcurrentRequests() async {
+        let limiter = RequestLimiter(limit: 2)
+        let tracker = ConcurrencyTracker()
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<8 {
+                group.addTask {
+                    await limiter.acquire()
+                    await tracker.enter()
+                    try? await Task.sleep(nanoseconds: 20_000_000)
+                    await tracker.leave()
+                    await limiter.release()
+                }
+            }
+        }
+        let peak = await tracker.peak()
+        XCTAssertEqual(peak, 2)
+    }
+}
+
 final class MediaInfoTests: XCTestCase {
     func testHumanDuration() {
         XCTAssertEqual(humanDuration(59), "0:59")
