@@ -166,7 +166,6 @@ struct TransferDetailView: View {
                 } label: {
                     Label("Remove from queue", systemImage: "pause.fill")
                 }
-                .controlSize(.large)
                 .help("Take this download out of the queue. You can resume it later.")
             case .downloading:
                 Button {
@@ -174,7 +173,6 @@ struct TransferDetailView: View {
                 } label: {
                     Label("Pause", systemImage: "pause.fill")
                 }
-                .controlSize(.large)
                 .help("Stop this download. Partial data is kept so you can resume later.")
             case .paused, .failed:
                 Button {
@@ -183,7 +181,6 @@ struct TransferDetailView: View {
                     Label("Resume", systemImage: "play.fill")
                 }
                 .buttonStyle(.borderedProminent)
-                .controlSize(.large)
                 .help("Continue downloading from the saved partial data.")
             case .completed:
                 Button {
@@ -192,7 +189,6 @@ struct TransferDetailView: View {
                     Label("Reveal in Finder", systemImage: "folder")
                 }
                 .buttonStyle(.borderedProminent)
-                .controlSize(.large)
                 .help("Show the saved file in Finder.")
             }
             Button(role: .destructive) {
@@ -200,7 +196,6 @@ struct TransferDetailView: View {
             } label: {
                 Label("Remove", systemImage: "trash")
             }
-            .controlSize(.large)
             .help("Remove this entry from the list and stop it if running.")
             Spacer()
         }

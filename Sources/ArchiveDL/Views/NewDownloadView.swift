@@ -117,7 +117,6 @@ struct NewDownloadView: View {
                     }
                 }
                 .disabled(linkText.trimmingCharacters(in: .whitespaces).isEmpty || isLoading)
-                .keyboardShortcut(.defaultAction)
                 .help("Look up the item on archive.org and list its files.")
             }
             Text("You can also drag a link, .webloc or text file onto the window.")
@@ -459,19 +458,17 @@ struct NewDownloadView: View {
 
     private var downloadButton: some View {
         HStack(spacing: 12) {
-            Button {
+            Button(selectedFiles.isEmpty ? "Download Selected" : "Download Selected (\(selectedFiles.count))") {
                 downloadSelected()
-            } label: {
-                Label("Download Selected (\(selectedFiles.count))", systemImage: "arrow.down.circle.fill")
             }
             .buttonStyle(.borderedProminent)
-            .controlSize(.large)
             .disabled(selectedFiles.isEmpty || isLoading)
+            .keyboardShortcut(.defaultAction)
             .help("Add the selected files to the download list. Extra downloads wait in the queue.")
             if let addedMessage {
-                Label(addedMessage, systemImage: "checkmark.circle")
-                    .font(.caption)
-                    .foregroundStyle(.green)
+                Text(addedMessage)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
         }
     }
