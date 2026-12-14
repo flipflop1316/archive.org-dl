@@ -166,6 +166,7 @@ final class DownloadManager: ObservableObject {
     private var engines: [UUID: DownloadEngine] = [:]
     private var tasks: [UUID: Task<Void, Never>] = [:]
     private var lastDone: [UUID: Int64] = [:]
+    private var speedAveragers: [UUID: SpeedAverager] = [:]
     private var pollTimer: Timer?
     private let dockTile = DockTileController()
     private var activityToken: NSObjectProtocol?
@@ -316,6 +317,7 @@ final class DownloadManager: ObservableObject {
                                     bandwidthLimitBytesPerSecond: settings.bandwidthLimitBytesPerSecond)
         engines[id] = engine
         lastDone[id] = nil
+        speedAveragers[id] = SpeedAverager(windowSize: 16)
         var updated = transfer
         updated.state = .downloading
         updated.errorMessage = nil
@@ -375,6 +377,7 @@ final class DownloadManager: ObservableObject {
         engines[id] = nil
         tasks[id] = nil
         lastDone[id] = nil
+        speedAveragers[id] = nil
         transfers.removeAll { $0.id == id }
         if engines.isEmpty { stopTimer(); endActivityIfNeeded() }
         saveHistory()
@@ -493,6 +496,7 @@ final class DownloadManager: ObservableObject {
         engines[id] = nil
         tasks[id] = nil
         lastDone[id] = nil
+        speedAveragers[id] = nil
         if engines.isEmpty {
             stopTimer()
             endActivityIfNeeded()
@@ -549,8 +553,11 @@ final class DownloadManager: ObservableObject {
             if !stats.phase.isEmpty { t.phase = stats.phase }
             if let previous = lastDone[id] {
                 let instant = max(0, Double(stats.done - previous)) / 0.25
-                t.speed = t.speed == 0 ? instant : 0.5 * t.speed + 0.5 * instant
-                t.samples.append(instant)
+                var averager = speedAveragers[id] ?? SpeedAverager(windowSize: 16)
+                let smoothed = averager.add(instant)
+                speedAveragers[id] = averager
+                t.speed = smoothed
+                t.samples.append(smoothed)
                 if t.samples.count > 240 {
                     t.samples.removeFirst(t.samples.count - 240)
                 }

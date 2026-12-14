@@ -235,6 +235,27 @@ struct ArchiveItem: Sendable {
     var thumbnailURL: URL? { URL(string: "https://archive.org/services/img/\(identifier)") }
 }
 
+struct SpeedAverager {
+    let windowSize: Int
+    private var samples: [Double] = []
+
+    init(windowSize: Int) {
+        self.windowSize = max(1, windowSize)
+    }
+
+    mutating func reset() {
+        samples.removeAll()
+    }
+
+    mutating func add(_ instant: Double) -> Double {
+        samples.append(max(0, instant))
+        if samples.count > windowSize {
+            samples.removeFirst(samples.count - windowSize)
+        }
+        return samples.reduce(0, +) / Double(samples.count)
+    }
+}
+
 struct ByteRange: Equatable, Codable {
     let start: Int64
     let end: Int64

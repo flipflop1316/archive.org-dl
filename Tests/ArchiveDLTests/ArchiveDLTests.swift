@@ -77,6 +77,33 @@ final class QueueOrderTests: XCTestCase {
     }
 }
 
+final class SpeedAveragerTests: XCTestCase {
+    func testAveragesRecentWindow() {
+        var averager = SpeedAverager(windowSize: 4)
+        XCTAssertEqual(averager.add(10), 10)
+        XCTAssertEqual(averager.add(20), 15)
+        XCTAssertEqual(averager.add(30), 20)
+        XCTAssertEqual(averager.add(40), 25)
+        // Old spike (10) drops out of the 4-sample window.
+        XCTAssertEqual(averager.add(100), 47.5)
+        XCTAssertEqual(averager.add(0), 42.5)
+    }
+
+    func testResetClearsSamples() {
+        var averager = SpeedAverager(windowSize: 2)
+        _ = averager.add(100)
+        averager.reset()
+        XCTAssertEqual(averager.add(8), 8)
+        XCTAssertEqual(averager.add(12), 10)
+    }
+
+    func testNegativeSamplesAreClamped() {
+        var averager = SpeedAverager(windowSize: 2)
+        XCTAssertEqual(averager.add(-50), 0)
+        XCTAssertEqual(averager.add(10), 5)
+    }
+}
+
 final class RequestLimiterTests: XCTestCase {
     func testLimitsConcurrentRequests() async {
         let limiter = RequestLimiter(limit: 2)
