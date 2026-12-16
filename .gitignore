@@ -3,3 +3,5 @@
 .swiftpm/
 ArchiveDL.app/
 ArchiveDL.zip
+.vscode/
+notes/
