@@ -20,23 +20,35 @@ enum Checksum {
 }
 
 enum PartialFiles {
-    static func paths(for outputPath: String) -> [String] {
-        let dir = (outputPath as NSString).deletingLastPathComponent
+    static func stagedPaths(for outputPath: String) -> [String] {
+        let staging = DownloadPlanner.stagingDirectory(for: outputPath)
         let base = (outputPath as NSString).lastPathComponent
-        var matches: [String] = []
-        for suffix in [".parts.json", ".part", ".assembling"] {
-            let candidate = outputPath + suffix
-            if FileManager.default.fileExists(atPath: candidate) { matches.append(candidate) }
+        guard let entries = try? FileManager.default.contentsOfDirectory(atPath: staging) else {
+            return []
         }
-        if let entries = try? FileManager.default.contentsOfDirectory(atPath: dir.isEmpty ? "." : dir) {
-            for entry in entries where entry.hasPrefix(base + ".part") {
-                let path = (dir as NSString).appendingPathComponent(entry)
-                if !matches.contains(path), FileManager.default.fileExists(atPath: path) {
-                    matches.append(path)
-                }
-            }
+        return entries
+            .filter { $0.hasPrefix(base + ".part") || $0 == base + ".assembling" }
+            .map { (staging as NSString).appendingPathComponent($0) }
+            .filter { FileManager.default.fileExists(atPath: $0) }
+    }
+
+    /// Part files written next to the output by older versions, before the
+    /// hidden staging folder existed.
+    static func legacyPaths(for outputPath: String) -> [String] {
+        let dir = (outputPath as NSString).deletingLastPathComponent
+        let dirPath = dir.isEmpty ? "." : dir
+        let base = (outputPath as NSString).lastPathComponent
+        guard let entries = try? FileManager.default.contentsOfDirectory(atPath: dirPath) else {
+            return []
         }
-        return matches
+        return entries
+            .filter { $0.hasPrefix(base + ".part") || $0 == base + ".assembling" }
+            .map { (dirPath as NSString).appendingPathComponent($0) }
+            .filter { FileManager.default.fileExists(atPath: $0) }
+    }
+
+    static func paths(for outputPath: String) -> [String] {
+        stagedPaths(for: outputPath) + legacyPaths(for: outputPath)
     }
 
     static func exists(for outputPath: String) -> Bool {
@@ -52,6 +64,39 @@ enum PartialFiles {
     static func delete(for outputPath: String) {
         for path in paths(for: outputPath) {
             try? FileManager.default.removeItem(atPath: path)
+        }
+        removeStagingDirectoryIfEmpty(for: outputPath)
+    }
+
+    static func removeStagingDirectoryIfEmpty(for outputPath: String) {
+        let staging = DownloadPlanner.stagingDirectory(for: outputPath)
+        if let entries = try? FileManager.default.contentsOfDirectory(atPath: staging), entries.isEmpty {
+            try? FileManager.default.removeItem(atPath: staging)
+        }
+    }
+
+    /// Moves pre-staging part files next to the output into the hidden
+    /// staging folder so an interrupted download can resume after updating.
+    static func migrateLegacy(for outputPath: String) {
+        let legacy = legacyPaths(for: outputPath)
+        guard !legacy.isEmpty else { return }
+        let staging = DownloadPlanner.stagingDirectory(for: outputPath)
+        try? FileManager.default.createDirectory(atPath: staging, withIntermediateDirectories: true)
+        let base = (outputPath as NSString).lastPathComponent
+        for oldPath in legacy {
+            let name = (oldPath as NSString).lastPathComponent
+            guard name.hasPrefix(base) else { continue }
+            let suffix = String(name.dropFirst(base.count))
+            if suffix == ".assembling" {
+                try? FileManager.default.removeItem(atPath: oldPath)
+                continue
+            }
+            let newPath = (staging as NSString).appendingPathComponent(base + suffix)
+            if FileManager.default.fileExists(atPath: newPath) {
+                try? FileManager.default.removeItem(atPath: oldPath)
+            } else {
+                try? FileManager.default.moveItem(atPath: oldPath, toPath: newPath)
+            }
         }
     }
 }

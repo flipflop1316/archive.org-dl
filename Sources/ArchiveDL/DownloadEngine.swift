@@ -32,7 +32,11 @@ final class ProgressCounter: @unchecked Sendable {
 enum FileAssembler {
     static func assemble(output: String, parts: [String], size: Int64, expectedMD5: String? = nil,
                          blockSize: Int = 1 << 20) throws {
-        let tmp = output + ".assembling"
+        let tmp = DownloadPlanner.assemblingPath(for: output)
+        try? FileManager.default.createDirectory(
+            atPath: DownloadPlanner.stagingDirectory(for: output),
+            withIntermediateDirectories: true
+        )
         try? FileManager.default.removeItem(atPath: tmp)
         guard FileManager.default.createFile(atPath: tmp, contents: nil) else {
             throw ArchiveError.message("Cannot create \(tmp)")
@@ -58,16 +62,19 @@ enum FileAssembler {
         } catch {
             try? dst.close()
             try? FileManager.default.removeItem(atPath: tmp)
+            PartialFiles.removeStagingDirectoryIfEmpty(for: output)
             throw error
         }
         guard total == size else {
             try? FileManager.default.removeItem(atPath: tmp)
+            PartialFiles.removeStagingDirectoryIfEmpty(for: output)
             throw ArchiveError.message("Assembled size mismatch (expected \(size) bytes, got \(total)); parts kept")
         }
         if let expectedMD5, !expectedMD5.isEmpty {
             let actual = (try? Checksum.md5(ofFileAt: tmp)) ?? ""
             if actual.caseInsensitiveCompare(expectedMD5) != .orderedSame {
                 try? FileManager.default.removeItem(atPath: tmp)
+                PartialFiles.removeStagingDirectoryIfEmpty(for: output)
                 throw ArchiveError.message("Checksum mismatch — the download did not match archive.org's MD5; parts kept for a retry.")
             }
         }
@@ -78,6 +85,7 @@ enum FileAssembler {
         for part in parts {
             try? FileManager.default.removeItem(atPath: part)
         }
+        PartialFiles.removeStagingDirectoryIfEmpty(for: output)
     }
 }
 
@@ -393,6 +401,11 @@ final class DownloadEngine: @unchecked Sendable {
             let available = DiskSpace.availableBytes(forDirectory: parent).map(humanBytes) ?? "unknown"
             throw ArchiveError.message("Not enough disk space — need \(humanBytes(size)) but only \(available) is available.")
         }
+        try FileManager.default.createDirectory(
+            atPath: DownloadPlanner.stagingDirectory(for: outputPath),
+            withIntermediateDirectories: true
+        )
+        PartialFiles.migrateLegacy(for: outputPath)
         guard let size = totalSize, probed.rangesOK, !singleConnection else {
             setPhase("Downloading")
             return try await runSingle(finalURL: finalURL, knownSize: totalSize)
@@ -478,13 +491,14 @@ final class DownloadEngine: @unchecked Sendable {
         setPhase("Assembling")
         try FileAssembler.assemble(output: outputPath, parts: parts, size: size, expectedMD5: expectedMD5)
         try? FileManager.default.removeItem(atPath: ctrl)
+        PartialFiles.removeStagingDirectoryIfEmpty(for: outputPath)
         setPhase("Done")
         return TransferResult(finalURL: finalURL, outputPath: outputPath, size: size,
                               alreadyDownloaded: false, checksumVerified: expectedMD5 != nil ? true : nil)
     }
 
     private func runSingle(finalURL: String, knownSize: Int64?) async throws -> TransferResult {
-        let part = outputPath + ".part"
+        let part = DownloadPlanner.singlePartPath(for: outputPath)
         guard let url = URL(string: finalURL) else {
             throw ArchiveError.message("Invalid URL: \(finalURL)")
         }
@@ -515,23 +529,27 @@ final class DownloadEngine: @unchecked Sendable {
             case .success(let written):
                 if isCancelled || Task.isCancelled {
                     try? FileManager.default.removeItem(atPath: part)
+                    PartialFiles.removeStagingDirectoryIfEmpty(for: outputPath)
                     throw ArchiveError.cancelled
                 }
                 if let expectedMD5, !expectedMD5.isEmpty,
                    !Checksum.verify(fileAt: part, expectedMD5: expectedMD5) {
                     try? FileManager.default.removeItem(atPath: part)
+                    PartialFiles.removeStagingDirectoryIfEmpty(for: outputPath)
                     throw ArchiveError.message("Checksum mismatch — the download did not match archive.org's MD5.")
                 }
                 if FileManager.default.fileExists(atPath: outputPath) {
                     try? FileManager.default.removeItem(atPath: outputPath)
                 }
                 try FileManager.default.moveItem(atPath: part, toPath: outputPath)
+                PartialFiles.removeStagingDirectoryIfEmpty(for: outputPath)
                 setPhase("Done")
                 return TransferResult(finalURL: finalURL, outputPath: outputPath,
                                       size: written > 0 ? written : (knownSize ?? 0), alreadyDownloaded: false,
                                       checksumVerified: expectedMD5 != nil ? true : nil)
             case .failure(let error, _, let status, let retryAfter):
                 try? FileManager.default.removeItem(atPath: part)
+                PartialFiles.removeStagingDirectoryIfEmpty(for: outputPath)
                 if isCancelled || Task.isCancelled { throw ArchiveError.cancelled }
                 lastError = error
                 if attempt >= DownloadConstants.maxTries { throw error }

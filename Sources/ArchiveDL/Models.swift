@@ -279,12 +279,36 @@ enum DownloadPlanner {
         return chunks
     }
 
+    /// Hidden folder beside the output that holds all in-progress files, so
+    /// downloads never leave a pile of .partNNNN files in the destination.
+    static let stagingFolderName = ".archive-dl"
+
+    static func stagingDirectory(for output: String) -> String {
+        let parent = (output as NSString).deletingLastPathComponent
+        return parent.isEmpty
+            ? stagingFolderName
+            : (parent as NSString).appendingPathComponent(stagingFolderName)
+    }
+
+    private static func stagedPath(for output: String, suffix: String) -> String {
+        let base = (output as NSString).lastPathComponent
+        return (stagingDirectory(for: output) as NSString).appendingPathComponent(base + suffix)
+    }
+
     static func partPath(for output: String, index: Int) -> String {
-        output + String(format: ".part%04d", index)
+        stagedPath(for: output, suffix: String(format: ".part%04d", index))
     }
 
     static func controlPath(for output: String) -> String {
-        output + ".parts.json"
+        stagedPath(for: output, suffix: ".parts.json")
+    }
+
+    static func singlePartPath(for output: String) -> String {
+        stagedPath(for: output, suffix: ".part")
+    }
+
+    static func assemblingPath(for output: String) -> String {
+        stagedPath(for: output, suffix: ".assembling")
     }
 }
 

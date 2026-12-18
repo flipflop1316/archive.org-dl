@@ -88,7 +88,8 @@ final class NetworkIntegrationTests: XCTestCase {
         let result = try await engine.run()
         XCTAssertEqual(result.size, file.size)
         XCTAssertEqual(fileSize(atPath: output), file.size)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: output + ".part"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: DownloadPlanner.singlePartPath(for: output)))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: DownloadPlanner.stagingDirectory(for: output)))
     }
 
     func testMultiChunkCancelAndResume() async throws {
@@ -131,6 +132,7 @@ final class NetworkIntegrationTests: XCTestCase {
         XCTAssertEqual(result.size, file.size)
         XCTAssertEqual(fileSize(atPath: output), file.size)
         XCTAssertFalse(FileManager.default.fileExists(atPath: DownloadPlanner.controlPath(for: output)))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: DownloadPlanner.stagingDirectory(for: output)))
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: dir.path)
             .filter { $0.contains(".part") || $0.hasSuffix(".assembling") }
         XCTAssertTrue(leftovers.isEmpty, "Leftover temp files: \(leftovers)")

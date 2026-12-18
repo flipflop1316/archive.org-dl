@@ -280,8 +280,10 @@ final class ChecksumTests: XCTestCase {
 
     func testPartialFilesDiscoveryAndDeletion() throws {
         let output = tempDir.appendingPathComponent("movie.mp4").path
-        let p0 = output + ".part0000"
-        let ctrl = output + ".parts.json"
+        let staging = DownloadPlanner.stagingDirectory(for: output)
+        let p0 = DownloadPlanner.partPath(for: output, index: 0)
+        let ctrl = DownloadPlanner.controlPath(for: output)
+        try FileManager.default.createDirectory(atPath: staging, withIntermediateDirectories: true)
         try Data(repeating: 1, count: 10).write(to: URL(fileURLWithPath: p0))
         try Data("{}".utf8).write(to: URL(fileURLWithPath: ctrl))
         XCTAssertTrue(PartialFiles.exists(for: output))
@@ -290,6 +292,26 @@ final class ChecksumTests: XCTestCase {
         PartialFiles.delete(for: output)
         XCTAssertFalse(PartialFiles.exists(for: output))
         XCTAssertFalse(FileManager.default.fileExists(atPath: p0))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staging))
+    }
+
+    func testPartialFilesMigratesLegacySiblingParts() throws {
+        let output = tempDir.appendingPathComponent("movie.mp4").path
+        let legacyPart = output + ".part0000"
+        let legacyCtrl = output + ".parts.json"
+        try Data(repeating: 1, count: 4).write(to: URL(fileURLWithPath: legacyPart))
+        try Data("{}".utf8).write(to: URL(fileURLWithPath: legacyCtrl))
+        XCTAssertEqual(Set(PartialFiles.legacyPaths(for: output)), Set([legacyPart, legacyCtrl]))
+
+        PartialFiles.migrateLegacy(for: output)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacyPart))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacyCtrl))
+        let stagedPart = DownloadPlanner.partPath(for: output, index: 0)
+        let stagedCtrl = DownloadPlanner.controlPath(for: output)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: stagedPart))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: stagedCtrl))
+        XCTAssertEqual(Set(PartialFiles.paths(for: output)), Set([stagedPart, stagedCtrl]))
     }
 
     func testDiskSpaceReportsAvailableCapacity() {
@@ -388,6 +410,7 @@ final class FileAssemblerTests: XCTestCase {
         XCTAssertEqual(assembled, payload0 + payload1)
         XCTAssertFalse(FileManager.default.fileExists(atPath: part0.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: part1.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: DownloadPlanner.stagingDirectory(for: output)))
     }
 
     func testSizeMismatchKeepsPartsAndDoesNotCreateOutput() throws {
@@ -397,7 +420,7 @@ final class FileAssemblerTests: XCTestCase {
 
         XCTAssertThrowsError(try FileAssembler.assemble(output: output, parts: [part.path], size: 200))
         XCTAssertFalse(FileManager.default.fileExists(atPath: output))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: output + ".assembling"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: DownloadPlanner.assemblingPath(for: output)))
         XCTAssertTrue(FileManager.default.fileExists(atPath: part.path))
     }
 }

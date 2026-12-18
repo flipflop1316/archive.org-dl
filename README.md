@@ -77,15 +77,16 @@ Interrupted downloads are resumed automatically on launch when **Resume active d
 - **Segmented range requests:** each chunk is fetched in 2 MiB Range segments over fresh connections, which avoids long-lived connection degradation.
 - **Server selection:** the item's `workable_servers` metadata is read (plus `d1`/`d2`/`server` as fallbacks), each server is probed with a small Range request (~256 KiB), and the fastest node is used first. archive.org usually stores an item on one or two nodes, so the list is normally 1–2 servers; all parallel connections download from the chosen fastest node, and failed, timed-out or slow (>25 s) segments rotate to the other server. 429/503 responses are retried with exponential backoff and `Retry-After`.
 - **Speed limiter:** when set, received data chunks are paced by a shared rate limiter across every download, so combined throughput stays at the configured total.
-- **Resume:** chunks are written to `<name>.part0000`, `<name>.part0001`, … next to the output file, with a `<name>.parts.json` control file. Rerunning the same download reuses the parts even if the redirect lands on a different archive.org node. Chunks are assembled only after all are complete and verified by size.
+- **Resume:** chunks are written to `<destination>/.archive-dl/<name>.part0000`, `<name>.part0001`, … inside a hidden staging folder in the destination directory, with a `<name>.parts.json` control file. Rerunning the same download reuses the parts even if the redirect lands on a different archive.org node. Chunks are assembled only after all are complete and verified by size.
 - **Integrity:** if archive.org lists an MD5 for the file, the assembled download is verified against it before the finished file is put in place; on mismatch the parts are kept for a retry.
 - **Friendly failures:** a disk-space check runs before downloading, and common HTTP failures (401/403/404/429/5xx) are explained in plain language.
 
 ### Temporary files
 
-- **Successful download:** `.partNNNN` and `.parts.json` are removed after assembly; only the finished file remains.
-- **Interrupted/failed download:** `.partNNNN` and `.parts.json` stay so a retry/resume works; they are removed once the download completes.
-- **Hard kill during final assembly:** may leave `<name>.assembling`; safe to delete manually.
+- **While downloading:** all temporary files live in a hidden `.archive-dl` folder inside the destination directory (`<name>.partNNNN`, `<name>.parts.json`, `<name>.assembling`), so the destination stays clean. Part files left next to the output by older versions are moved into the folder automatically on the next run.
+- **Successful download:** the finished file is moved into place and the staging folder is removed; only the finished file remains.
+- **Interrupted/failed download:** the staging folder stays so a retry/resume works; it is removed once the download completes.
+- **Hard kill during final assembly:** may leave `<name>.assembling` in the staging folder; safe to delete manually.
 
 ### Verify
 
