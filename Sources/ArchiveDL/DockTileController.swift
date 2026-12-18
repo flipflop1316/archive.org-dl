@@ -16,11 +16,12 @@ final class DockTileView: NSView {
         let clamped = max(0, min(1, progress))
         let percentText = "\(Int((clamped * 100).rounded()))%"
         let topMargin = bounds.height * 0.055
+        let percentTopMargin = bounds.height * 0.02
 
         switch mode {
         case .progress:
             _ = drawPill(percentText, fontSize: max(14, bounds.height * 0.22),
-                         weight: .bold, top: topMargin, bounds: bounds)
+                         weight: .bold, top: percentTopMargin, bounds: bounds)
         case .speed:
             if !speedText.isEmpty {
                 _ = drawPill(speedText, fontSize: max(11, bounds.height * 0.12),
@@ -28,10 +29,10 @@ final class DockTileView: NSView {
             }
         case .both:
             let firstHeight = drawPill(percentText, fontSize: max(12, bounds.height * 0.16),
-                                       weight: .bold, top: topMargin, bounds: bounds)
+                                       weight: .bold, top: percentTopMargin, bounds: bounds)
             if !speedText.isEmpty {
                 _ = drawPill(speedText, fontSize: max(9, bounds.height * 0.09),
-                             weight: .semibold, top: topMargin + firstHeight + bounds.height * 0.025,
+                             weight: .semibold, top: percentTopMargin + firstHeight + bounds.height * 0.025,
                              bounds: bounds)
             }
         case .off:
